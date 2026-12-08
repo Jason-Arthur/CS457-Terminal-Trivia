@@ -1,20 +1,24 @@
 # Terminal Trivia: AI Prompting & Constraint Strategy
 
-**Course:** CS 457 Computer Networks, Sprint 1 (updated Sprints 2 and 3)
+**Course:** CS 457 Computer Networks, Sprint 1 (updated Sprints 2 to 5)
 **Author:** Jason Arthur
 
 This document records how AI coding assistants are used on this project and, more importantly,
 how they are constrained. The rule is simple: **the AI implements the spec; it never designs it.**
 The two spec documents are the source of truth:
 
-- [`protocol_blueprint.md`](protocol_blueprint.md): framing, envelope, the 11 message schemas,
+- [`sprint_1_protocol.md`](../sprint_1_protocol.md): framing, envelope, the 13 message schemas,
   error codes, socket lifecycle.
-- [`fsm_specification.md`](fsm_specification.md): server states, transitions T1 to T16, invalid
-  input handling, disconnect handling.
-- [`concurrency_design.md`](concurrency_design.md) (Sprint 2): single-threaded `selectors` event
+- [`sprint_1_fsm.md`](../sprint_1_fsm.md): server states, transitions T1 to T19, invalid
+  input handling, disconnect and reconnect handling.
+- [`sprint_2_concurrency.md`](../sprint_2_concurrency.md) (Sprint 2): single-threaded `selectors` event
   loop, connection lifecycle, state isolation rules, score storage and broadcast.
 - [`sequence_diagram.md`](sequence_diagram.md) (Sprint 2): message flow for a full game, including
   every `ERROR` branch.
+
+In Sprint 5 the three spec files moved from `docs/` to the repository root and were renamed
+(`protocol_blueprint.md`, `fsm_specification.md`, `concurrency_design.md` became the names above).
+The log below keeps the old names where they were used at the time.
 
 If the AI produces anything that is not in those documents (a new message type, a different
 framing rule, a renamed field, a state that doesn't exist), the output is rejected, not the spec.
@@ -242,3 +246,15 @@ with the output. Quoted prompts are my words; the notes describe the outcome.
 | 2026-11-21 | Picked on a decision card: "Push prep now, deliverables next" | PR #27, then a separate PR | Prep was merged in PR #27 (closes #26). The lab results went into a separate PR (closes #28). |
 | 2026-11-21 | "crop the topology screenshot to not include the chrome web browser header, and redact my id ([redacted]) from the cml dashboard in the upper right corner, when adding to AI prompts make sure this message does not include my id as well." (my CML user ID replaced with "[redacted]") | Accepted | The browser tab and address bar were cropped off `docs/images/sprint4/topology.png`, and the CML user ID in the top-right corner was covered with a solid box. |
 | 2026-11-21 | Picked on a decision card: "New clean PR, close #29" | New PR | The first commit of PR #29 still held the unredacted screenshot, so the lab results were re-committed as one clean commit on a new branch, and PR #29 was closed. |
+
+### Sprint 5 reconnection and final package session (2026-12-08)
+
+Summary of the prompts I gave Claude in Sprint 5 and what I did with the output. Quoted prompts
+are my words; the notes describe the outcome.
+
+| Date | Prompt | Result | Notes |
+|---|---|---|---|
+| 2026-12-08 | The Sprint 5 assignment page, uploaded (first a one-page screenshot, then the full page) | Plan proposed | Claude planned the work: reconnection in the code and specs first, then the final report and renamed documents, with the link impairment capture and the video done by me in CML. |
+| 2026-12-08 | "pause it" (answering whether the 15 s clock should stop while a player is away) | Accepted | The room gets a new FSM state, `PAUSED`. It saves the seconds left and clears the deadline, then restarts the clock with the same seconds when the player is back. |
+| 2026-12-08 | "make an outline for the 10 minute voiceover i can follow that adheres to the requirements" | Accepted | A timed outline: about 5 minutes on the network and about 4.5 minutes on gameplay, each with what to show on screen and what to say. The narration is my own voice. |
+| 2026-12-08 | Spec change before code (my decision, paraphrased): a lost link is a pause, not a forfeit; `quit` still forfeits | PR (reconnection) | Blueprint sections 3.13 (`PLAYER_STATUS`), 3.14 (`STATE_RESUME`) and 4.6; FSM state `PAUSED` with T17 to T19. Rejoining reuses `CONNECT` with the same `player_name`, so no new client message was needed. Two players can no longer share a name. Ctrl+C on the client now sends a TCP RST so the server sees `ConnectionResetError`. |

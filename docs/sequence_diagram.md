@@ -4,10 +4,10 @@
 **Author:** Jason Arthur
 
 This diagram shows how the single-threaded `selectors` server from
-[`concurrency_design.md`](concurrency_design.md) handles a full game: players joining, an answer
+[`sprint_2_concurrency.md`](../sprint_2_concurrency.md) handles a full game: players joining, an answer
 being validated against the player's answer window, the round closing, and the same
 `STATE_UPDATE` being broadcast to both clients. All 11 message types from
-[`protocol_blueprint.md`](protocol_blueprint.md) appear: `CONNECT`, `LOBBY_WAIT`, `GAME_START`,
+[`sprint_1_protocol.md`](../sprint_1_protocol.md) appear: `CONNECT`, `LOBBY_WAIT`, `GAME_START`,
 `QUESTION`, `MOVE`, `WAGER_REQUEST`, `WAGER`, `STATE_UPDATE`, `ERROR`, `DISCONNECT` and
 `GAME_OVER`.
 
