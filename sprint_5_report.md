@@ -24,7 +24,7 @@ delay and loss.
 | Link | `JA-R1` Gi0/3 <-> `JA-Server` eth0 |
 | Latency | 150 ms |
 | Jitter | 20 ms |
-| Packet loss | 20 % |
+| Packet loss | 10 % |
 
 ![CML link condition on Gi0/3](docs/images/sprint5/link_condition.png)
 
