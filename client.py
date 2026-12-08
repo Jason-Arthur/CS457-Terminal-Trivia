@@ -20,7 +20,7 @@ import sys
 
 import protocol as p
 
-# Errors that mean the server is gone (protocol_blueprint.md §4.4).
+# Errors that mean the server is gone (sprint_1_protocol.md §4.4).
 SERVER_GONE = (ConnectionResetError, BrokenPipeError,
                ConnectionAbortedError, TimeoutError)
 CONNECT_TIMEOUT = 10          # seconds to wait for the TCP handshake
@@ -67,7 +67,7 @@ def resolve_server(hostname):
 
 
 def connect_to_server(ip, port, hostname):
-    """Open the TCP connection (protocol_blueprint.md §4.1 step 1)."""
+    """Open the TCP connection (sprint_1_protocol.md §4.1 step 1)."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(CONNECT_TIMEOUT)
     try:
@@ -115,7 +115,7 @@ class StdinLines:
 # ---------------------------------------------------------------------------
 
 class TriviaClient:
-    """Client side of protocol_blueprint.md §3 (one handler per message)."""
+    """Client side of sprint_1_protocol.md §3 (one handler per message)."""
 
     def __init__(self, sock):
         """Set up the selector over the server socket and stdin."""
@@ -137,7 +137,7 @@ class TriviaClient:
     # ----- sending ----------------------------------------------------------
 
     def send(self, msg_type, payload):
-        """Send one message with sendall() (protocol_blueprint.md §1.2)."""
+        """Send one message with sendall() (sprint_1_protocol.md §1.2)."""
         try:
             p.send_msg(self.sock, p.make_msg(msg_type, self.my_id, payload))
         except SERVER_GONE:
@@ -280,13 +280,13 @@ class TriviaClient:
                   f"{p.GRACE_PERIOD} s to rejoin the game.")
 
     def lost_connection(self):
-        """Server gone: message and clean exit (protocol_blueprint.md §4.5)."""
+        """Server gone: message and clean exit (sprint_1_protocol.md §4.5)."""
         print("\nLost connection to server.")
         self.rejoin_hint()
         self.done = True
         self.exit_code = 1
 
-    # ----- server messages (protocol_blueprint.md §3) -----------------------
+    # ----- server messages (sprint_1_protocol.md §3) -----------------------
 
     def handle(self, msg):
         """Route one server message to its display handler."""
@@ -306,7 +306,7 @@ class TriviaClient:
             handler(msg["payload"])
 
     def on_lobby_wait(self, payload):
-        """LOBBY_WAIT (protocol_blueprint.md §3.3)."""
+        """LOBBY_WAIT (sprint_1_protocol.md §3.3)."""
         self.my_id = payload["assigned_id"]
         print(f"Joined as {self.my_id.replace('_', ' ')} "
               f"({payload['players_connected']} of "
@@ -314,7 +314,7 @@ class TriviaClient:
         print("Waiting for Player 2...")
 
     def on_game_start(self, payload):
-        """GAME_START (protocol_blueprint.md §3.4)."""
+        """GAME_START (sprint_1_protocol.md §3.4)."""
         self.my_id = payload["your_id"]
         self.names = payload["players"]
         self.in_game = True
@@ -328,7 +328,7 @@ class TriviaClient:
         print(RULE)
 
     def on_question(self, payload):
-        """QUESTION opens this player's turn (protocol_blueprint.md §3.5)."""
+        """QUESTION opens this player's turn (sprint_1_protocol.md §3.5)."""
         self.question = payload
         if payload["question_id"] == "TB":
             header = "TIEBREAKER (your wager is on the line)"
@@ -360,7 +360,7 @@ class TriviaClient:
             print("Next question coming up...")
 
     def on_wager_request(self, payload):
-        """WAGER_REQUEST (protocol_blueprint.md §3.7)."""
+        """WAGER_REQUEST (sprint_1_protocol.md §3.7)."""
         self.max_wager = payload["max_wager"]
         print("\nThe scores are tied! Time for the tiebreaker.")
         print("Correct answer: +2x your wager. Wrong or no answer: "
@@ -369,7 +369,7 @@ class TriviaClient:
                                f"within {payload['time_limit']} s: ")
 
     def on_error(self, payload):
-        """ERROR from the server (protocol_blueprint.md §3.10)."""
+        """ERROR from the server (sprint_1_protocol.md §3.10)."""
         code = payload["code"]
         print(f"\n[{code}] {payload['message']}")
         if code == p.INVALID_NAME:
@@ -438,7 +438,7 @@ class TriviaClient:
                 print(f"Wager locked in. Waiting for {self.opponent()}...")
 
     def on_game_over(self, payload):
-        """GAME_OVER: final result (protocol_blueprint.md §3.12)."""
+        """GAME_OVER: final result (sprint_1_protocol.md §3.12)."""
         self.in_game = False
         self.mode = NO_INPUT
         print(f"\n{RULE}\n  GAME OVER\n{RULE}")

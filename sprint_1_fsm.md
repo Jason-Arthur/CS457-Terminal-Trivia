@@ -5,7 +5,7 @@
 
 This document defines the server-side finite state machine that runs one game of Terminal Trivia.
 Every message named here (`CONNECT`, `MOVE`, `ERROR`, ...) is defined in
-[`protocol_blueprint.md`](protocol_blueprint.md), and every transition is triggered by either one of
+[`sprint_1_protocol.md`](sprint_1_protocol.md), and every transition is triggered by either one of
 those messages, a socket event (EOF, exception), or the server's own 15-second answer timer.
 
 The server runs exactly one game room at a time. When a game ends, the room is reset and the server
@@ -176,7 +176,7 @@ A returning player is recognised by `player_name` (T18). The new socket takes ov
 so every later message from it must carry that role as `player_id`. When the last absent player is
 back, the deadline is set to now plus the saved seconds and play continues from the same point.
 `STATE_RESUME` tells both clients the scores, the open question or wager, whose window is still
-open and how many seconds are left (protocol_blueprint.md Section 3.14).
+open and how many seconds are left (sprint_1_protocol.md Section 3.14).
 
 If the returning player's old socket still looks connected (its RST was lost on the way), the
 `CONNECT` first runs T17 on the old socket, closing it and pausing the game, and then T18 attaches

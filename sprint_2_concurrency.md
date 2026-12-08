@@ -4,12 +4,12 @@
 **Author:** Jason Arthur
 
 > **Sequence diagram:** the Mermaid `sequenceDiagram` for this design (move validation, `ERROR`
-> branches, and `STATE_UPDATE` / score broadcasts) is in [`sequence_diagram.md`](sequence_diagram.md).
+> branches, and `STATE_UPDATE` / score broadcasts) is in [`sequence_diagram.md`](docs/sequence_diagram.md).
 
 This document defines how the Terminal Trivia server serves two players at once without blocking,
 how it keeps the shared game state consistent, and how it stores and broadcasts scores. It builds
-on [`protocol_blueprint.md`](protocol_blueprint.md) (framing, the 11 message types, error codes,
-disconnect rules) and [`fsm_specification.md`](fsm_specification.md) (server states and
+on [`sprint_1_protocol.md`](sprint_1_protocol.md) (framing, the 11 message types, error codes,
+disconnect rules) and [`sprint_1_fsm.md`](sprint_1_fsm.md) (server states and
 transitions). Every handler below is triggered by one of those messages, a socket event, or the
 server's 15-second answer deadline.
 

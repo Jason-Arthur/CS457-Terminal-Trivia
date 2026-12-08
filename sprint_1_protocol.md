@@ -7,7 +7,7 @@
 This document is the contract between the Terminal Trivia server and its clients. Every byte the
 client and server exchange must match the framing rule in Section 1 and one of the message schemas
 in Section 3. The server-side state machine that drives these messages lives in
-[`fsm_specification.md`](fsm_specification.md).
+[`sprint_1_fsm.md`](sprint_1_fsm.md).
 
 ---
 

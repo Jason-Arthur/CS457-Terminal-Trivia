@@ -1,6 +1,6 @@
 """Terminal Trivia wire protocol shared by server.py and client.py.
 
-Implements docs/protocol_blueprint.md:
+Implements sprint_1_protocol.md:
   Section 1  framing (newline-delimited compact JSON, 4096-byte max frame)
   Section 2  the four-key message envelope
   Section 3  the closed lists of message types and error codes, and the
@@ -15,7 +15,7 @@ import re
 import time
 
 # ---------------------------------------------------------------------------
-# Constants (protocol_blueprint.md Sections 1 and 3)
+# Constants (sprint_1_protocol.md Sections 1 and 3)
 # ---------------------------------------------------------------------------
 
 MAX_FRAME = 4096          # bytes, including the trailing b"\n" (Section 1)
@@ -84,12 +84,12 @@ MAX_REASON_LEN = 64       # DISCONNECT.reason limit (Section 3.11)
 class ProtocolError(Exception):
     """A received frame that must be answered with ERROR.
 
-    Implements protocol_blueprint.md Section 3.10: carries the error code,
+    Implements sprint_1_protocol.md Section 3.10: carries the error code,
     the human-readable message, and the offending msg_type if it was parsed.
     """
 
     def __init__(self, code, message, ref_msg_type=None):
-        """Store the ERROR payload fields (protocol_blueprint.md §3.10)."""
+        """Store the ERROR payload fields (sprint_1_protocol.md §3.10)."""
         super().__init__(message)
         self.code = code
         self.message = message
@@ -124,10 +124,10 @@ def encode_frame(msg):
 
 
 def send_msg(sock, msg):
-    """Send one framed message with sendall() (protocol_blueprint.md §1.2).
+    """Send one framed message with sendall() (sprint_1_protocol.md §1.2).
 
     Used by the client only. The server never calls this: it queues frames
-    in Connection.outbuf and flushes with send() (concurrency_design.md §2.5).
+    in Connection.outbuf and flushes with send() (sprint_2_concurrency.md §2.5).
     """
     sock.sendall(encode_frame(msg))
 
@@ -139,20 +139,20 @@ def send_msg(sock, msg):
 class FrameReader:
     """Per-socket receive buffer that extracts newline-terminated frames.
 
-    Implements protocol_blueprint.md §1.3. One FrameReader lives as long as its
+    Implements sprint_1_protocol.md §1.3. One FrameReader lives as long as its
     socket, so a partial frame left at the end of one recv() is completed by
     the next one (coalescing and fragmentation, §1.1 and §1.4).
     """
 
     def __init__(self, sock=None):
-        """Create an empty buffer for `sock` (protocol_blueprint.md §1.3)."""
+        """Create an empty buffer for `sock` (sprint_1_protocol.md §1.3)."""
         self.sock = sock
         self.buf = bytearray()
 
     def read_messages(self):
         """recv() once and return complete frames, or None on EOF.
 
-        Implements protocol_blueprint.md §1.3 steps 1 to 6. A b"" from recv()
+        Implements sprint_1_protocol.md §1.3 steps 1 to 6. A b"" from recv()
         means the peer sent FIN (§4.3), so None is returned and the caller
         must stop reading this socket. Socket exceptions (BlockingIOError,
         ConnectionResetError, ...) propagate to the caller, which decides
@@ -187,14 +187,14 @@ class FrameReader:
 # ---------------------------------------------------------------------------
 
 def _is_int(value):
-    """True for a JSON integer, excluding bool (protocol_blueprint.md §2)."""
+    """True for a JSON integer, excluding bool (sprint_1_protocol.md §2)."""
     return isinstance(value, int) and not isinstance(value, bool)
 
 
 def decode_frame(frame):
     """Parse one frame into a message dict and check the envelope.
 
-    Implements protocol_blueprint.md §1.3 (decode, parse) and §2 (exactly the
+    Implements sprint_1_protocol.md §1.3 (decode, parse) and §2 (exactly the
     four envelope keys with the right types). Raises ProtocolError with
     MALFORMED_MESSAGE on any failure. Unknown extra keys are ignored (§2).
     """
@@ -228,7 +228,7 @@ def decode_frame(frame):
 
 
 def validate_client_msg(msg):
-    """Check a decoded client-to-server message (protocol_blueprint.md §3).
+    """Check a decoded client-to-server message (sprint_1_protocol.md §3).
 
     Raises ProtocolError with UNKNOWN_MSG_TYPE if msg_type is not one of the
     four client-to-server types, or MALFORMED_MESSAGE if a required payload
@@ -252,12 +252,12 @@ def validate_client_msg(msg):
 
 
 def valid_player_name(name):
-    """True if name meets the CONNECT rules (protocol_blueprint.md §3.2)."""
+    """True if name meets the CONNECT rules (sprint_1_protocol.md §3.2)."""
     return isinstance(name, str) and bool(_NAME_RE.match(name))
 
 
 def error_msg(code, message, ref_msg_type=None):
-    """Build a server ERROR message (protocol_blueprint.md §3.10)."""
+    """Build a server ERROR message (sprint_1_protocol.md §3.10)."""
     return make_msg(ERROR, SERVER_ID, {
         "code": code,
         "message": message,

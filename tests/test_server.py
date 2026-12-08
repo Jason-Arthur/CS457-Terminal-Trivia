@@ -1,7 +1,7 @@
 """End-to-end tests of server.py over real TCP sockets on localhost.
 
 Each test starts server.py on a free port and plays raw protocol frames
-against it, checking the FSM rows of fsm_specification.md §3.
+against it, checking the FSM rows of sprint_1_fsm.md §3.
 
 Run from the repository root:  python3 -m unittest discover -s tests
 """
@@ -57,7 +57,7 @@ class Player:
 
 
 class ServerTests(unittest.TestCase):
-    """fsm_specification.md transition, error and disconnect tables."""
+    """sprint_1_fsm.md transition, error and disconnect tables."""
 
     GRACE = 2          # seconds; short so the grace-expiry test is quick
 

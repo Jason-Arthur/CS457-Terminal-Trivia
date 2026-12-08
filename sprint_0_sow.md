@@ -29,8 +29,8 @@
 
 ## 2. Application-Layer Messaging Protocol Blueprint (Sprint 1 Deliverable)
 
-> Full specifications: [`docs/protocol_blueprint.md`](docs/protocol_blueprint.md),
-> [`docs/fsm_specification.md`](docs/fsm_specification.md), and
+> Full specifications: [`sprint_1_protocol.md`](sprint_1_protocol.md),
+> [`sprint_1_fsm.md`](sprint_1_fsm.md), and
 > [`docs/ai_prompts.md`](docs/ai_prompts.md).
 
 ### 2.1 Message Transport & Serialization Format
@@ -54,6 +54,8 @@ Every message uses the same envelope: `msg_type`, `player_id` (`"Player_1"` / `"
 9. `ERROR` (Server -> Client): Reject a malformed, invalid, or out-of-turn message without ending the game.
 10. `DISCONNECT` (Client -> Server): Player quits on purpose.
 11. `GAME_OVER` (Server -> Clients): Final result (`WIN`, `DRAW`, or `FORFEIT`) and final scores.
+12. `PLAYER_STATUS` (Server -> Client): The opponent's connection dropped (`TEMPORARILY_DISCONNECTED`) or came back (`RECONNECTED`). Added in Sprint 5.
+13. `STATE_RESUME` (Server -> Clients): After a reconnect, the scores, the open question or wager, whose window is open, and the seconds left. Added in Sprint 5.
 
 #### Example JSON Protocol Schema:
 ```json
@@ -80,14 +82,14 @@ On the wire this is sent as a single line terminated by `\n`:
 - **State Transitions:** `INIT` -> `WAITING_FOR_PLAYERS` -> `GAME_START` -> (`PLAYER_TURN` -> `EVALUATE_MOVE` -> `CHECK_WIN_DRAW`) x 9 questions -> `GAME_OVER` -> `CLEANUP` -> back to `WAITING_FOR_PLAYERS`. If scores are tied after round 3, `CHECK_WIN_DRAW` -> `WAGER_TURN` -> `PLAYER_TURN` (tiebreaker question) before `GAME_OVER`.
 - **Turn Model:** Both players answer the same question at once. A player's "turn" is the 15 s answer window, timed by the server. A `MOVE` outside that window, or a second answer to the same question, gets `ERROR OUT_OF_TURN`.
 - **Invalid Input:** Malformed, invalid, or out-of-turn messages get an `ERROR` and leave the state unchanged; the server loop never crashes.
-- **Disconnects:** A disconnect (`DISCONNECT`, TCP EOF, RST, or keepalive timeout) during a game ends it as a `FORFEIT` win for the opponent, then `CLEANUP`. A disconnect in the lobby just returns to `WAITING_FOR_PLAYERS`.
-- **Diagram:** Mermaid `stateDiagram-v2` in [`docs/fsm_specification.md`](docs/fsm_specification.md).
+- **Disconnects:** A `DISCONNECT` during a game ends it as a `FORFEIT` win for the opponent, then `CLEANUP`. A lost link (TCP EOF, RST, or keepalive timeout) pauses the game instead: the player is `TEMPORARILY_DISCONNECTED` for a 60 s grace period, and rejoining with the same name resumes the game (`PAUSED`, T17 to T19). A disconnect in the lobby just returns to `WAITING_FOR_PLAYERS`.
+- **Diagram:** Mermaid `stateDiagram-v2` in [`sprint_1_fsm.md`](sprint_1_fsm.md).
 
 ---
 
 ## 3. Game Behavior & Server Concurrency Architecture (Sprint 2 Deliverable)
 
-> Full specifications: [`docs/concurrency_design.md`](docs/concurrency_design.md) and
+> Full specifications: [`sprint_2_concurrency.md`](sprint_2_concurrency.md) and
 > [`docs/sequence_diagram.md`](docs/sequence_diagram.md).
 
 ### 3.1 Server Concurrency Strategy
@@ -104,7 +106,7 @@ On the wire this is sent as a single line terminated by `\n`:
 ## 4. Coding & AI Implementation Plan (Sprint 3)
 
 - **Permitted AI Tools:** Claude (Claude Code), used under the base system prompt and rejection checklist in [`docs/ai_prompts.md`](docs/ai_prompts.md). Every prompt and decision for Sprint 3 is logged there.
-- **AI Prompting & Constraint Strategy:** The three spec documents ([`protocol_blueprint.md`](docs/protocol_blueprint.md), [`fsm_specification.md`](docs/fsm_specification.md), [`concurrency_design.md`](docs/concurrency_design.md)) are the binding source of truth. The AI implements them and does not design. Where the specs were silent (the client's input loop, how the player name is entered, the port flag, the question bank), it stopped and asked, and I made each call before any code depended on it. Every function's docstring names the spec section it implements, the code uses the closed lists of 11 message types, 10 error codes and 9 FSM states, and the code is Python 3 standard library only, because the CML nodes are offline.
+- **AI Prompting & Constraint Strategy:** The three spec documents ([`sprint_1_protocol.md`](sprint_1_protocol.md), [`sprint_1_fsm.md`](sprint_1_fsm.md), [`sprint_2_concurrency.md`](sprint_2_concurrency.md)) are the binding source of truth. The AI implements them and does not design. Where the specs were silent (the client's input loop, how the player name is entered, the port flag, the question bank), it stopped and asked, and I made each call before any code depended on it. Every function's docstring names the spec section it implements, the code uses the closed lists of 11 message types, 10 error codes and 9 FSM states, and the code is Python 3 standard library only, because the CML nodes are offline.
 - **Implementation Risk Management:** The code is split into small modules, built in order: `protocol.py` (framing and validation), then `server.py` (the `selectors` loop and FSM), then `client.py` (CLI, DNS handling, terminal UI). Each was tested before the next was started. 24 automated tests in `tests/` are taken directly from the spec's wire examples, error and transition tables, and the `-p` port rules. The code was also run on Alpine Linux (the CML node OS) and as a full two-client game on localhost ([`docs/sprint3_execution_log.md`](docs/sprint3_execution_log.md)) before submission.
 
 ---
@@ -138,3 +140,13 @@ paste-ready router configuration is [`cml/r1_config.txt`](cml/r1_config.txt), an
 - **Verification:** `show ip interface brief`, `show ip route` and `show ip dhcp binding` on `JA-R1`; `ping -4 192.168.20.100` and `nslookup -type=A server.arthur.edu` from both clients.
 - **Wireshark Trace Capture Plan (Sprint 4):** capture on the `JA-Client1` <-> `JA-R1` link during `nslookup -type=A server.arthur.edu` and save it as `sprint_4_dns_lookup.pcap`. It shows the DNS Standard Query to `192.168.10.1` on UDP 53 and the response returning `192.168.20.100`. The DHCP capture was removed from the Sprint 4 requirements.
 - **Deliverables:** `sprint_4_topology.yaml` (CML export), `sprint_4_dns_lookup.pcap` and `sprint_4_network_report.md`, all in the repository root.
+
+---
+
+## 6. Link Impairment Testing, Stateful Reconnection & Final Package (Sprint 5)
+
+- **Link impairment:** a CML link condition on the `JA-R1` Gi0/3 <-> `JA-Server` link (100 to 250 ms latency, 20 ms jitter, 5 to 10% loss), so every game packet between the clients and the server crosses the impaired link. A capture on that link during a full game is saved as `sprint_5_degraded_network.pcap` and analysed for TCP retransmissions, duplicate ACKs, out-of-order segments and delta-time delays.
+- **Stateful reconnection:** a lost link mid-game pauses the game instead of ending it. The server holds the room for 60 s (`server.py -g`), freezes the 15 s clock, and tells the other player with `PLAYER_STATUS`. Running `client.py` again with the same name reattaches the player and sends `STATE_RESUME` to both. Specified in [`sprint_1_protocol.md`](sprint_1_protocol.md) sections 3.13, 3.14 and 4.6 and [`sprint_1_fsm.md`](sprint_1_fsm.md) section 3.4.
+- **Report:** [`sprint_5_report.md`](sprint_5_report.md), with Part A (impairment settings, Wireshark analysis, disconnect and reconnect console logs) and Part B (concurrency model, library choices, retrospective).
+- **Video:** `sprint_5_video_walkthrough.mp4`, up to 10 minutes in my own voice: about 5 minutes on the network and about 5 minutes on gameplay, including a live disconnect and reconnect.
+- **Final package:** the specs are kept in the repository root as `sprint_0_sow.md`, `sprint_1_protocol.md`, `sprint_1_fsm.md` and `sprint_2_concurrency.md`, next to `sprint_4_topology.yaml` and the code.

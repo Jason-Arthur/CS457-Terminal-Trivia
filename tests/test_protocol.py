@@ -1,4 +1,4 @@
-"""Acceptance tests for protocol.py, taken from protocol_blueprint.md.
+"""Acceptance tests for protocol.py, taken from sprint_1_protocol.md.
 
 Run from the repository root:  python3 -m unittest discover -s tests
 """
@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import protocol as p  # noqa: E402
 
-# The two frames from the coalescing example in protocol_blueprint.md §1.4.
+# The two frames from the coalescing example in sprint_1_protocol.md §1.4.
 CONNECT_FRAME = (b'{"msg_type":"CONNECT","player_id":null,"payload":'
                  b'{"player_name":"Alice"},"timestamp":1727000000}\n')
 MOVE_FRAME = (b'{"msg_type":"MOVE","player_id":"Player_1","payload":'
@@ -20,7 +20,7 @@ MOVE_FRAME = (b'{"msg_type":"MOVE","player_id":"Player_1","payload":'
 
 
 class FramingTests(unittest.TestCase):
-    """protocol_blueprint.md §1.2 to §1.4."""
+    """sprint_1_protocol.md §1.2 to §1.4."""
 
     def test_encode_is_compact_single_line(self):
         """§1.2: compact JSON, a single b"\\n", even for multi-line text."""
@@ -69,7 +69,7 @@ class FramingTests(unittest.TestCase):
 
 
 class ValidationTests(unittest.TestCase):
-    """protocol_blueprint.md §2, §3 and the §3.10 error table."""
+    """sprint_1_protocol.md §2, §3 and the §3.10 error table."""
 
     def code_for(self, raw):
         """Return the ERROR code a raw frame would get, or None if valid."""

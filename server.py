@@ -1,8 +1,8 @@
 """Terminal Trivia game server.
 
-Single-threaded selectors event loop (docs/concurrency_design.md) that runs
-the server FSM (docs/fsm_specification.md) over the wire protocol in
-protocol.py (docs/protocol_blueprint.md).
+Single-threaded selectors event loop (sprint_2_concurrency.md) that runs
+the server FSM (sprint_1_fsm.md) over the wire protocol in
+protocol.py (sprint_1_protocol.md).
 
 Usage:
     python3 server.py -h
@@ -27,16 +27,16 @@ QUESTIONS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "questions.json")
 ROUNDS = 3
 QUESTIONS_PER_ROUND = 3
-ROUND_POINTS = {1: 100, 2: 200, 3: 300}       # protocol_blueprint.md §3.1
+ROUND_POINTS = {1: 100, 2: 200, 3: 300}       # sprint_1_protocol.md §3.1
 TIEBREAKER_ID = "TB"
 TIEBREAKER_ROUND = 4
 FLUSH_TIMEOUT = 5.0                           # concurrency §2.6 step 2
 
-# Errors that mean the peer is gone (protocol_blueprint.md §4.4).
+# Errors that mean the peer is gone (sprint_1_protocol.md §4.4).
 PEER_GONE = (ConnectionResetError, BrokenPipeError,
              ConnectionAbortedError, TimeoutError)
 
-# FSM states (fsm_specification.md §2). No others exist.
+# FSM states (sprint_1_fsm.md §2). No others exist.
 INIT = "INIT"
 WAITING_FOR_PLAYERS = "WAITING_FOR_PLAYERS"
 GAME_START = "GAME_START"
@@ -84,7 +84,7 @@ def parse_args(argv=None):
 
 
 # ---------------------------------------------------------------------------
-# Question bank (fsm_specification.md §2, INIT entry action)
+# Question bank (sprint_1_fsm.md §2, INIT entry action)
 # ---------------------------------------------------------------------------
 
 def _check_question(q, where):
@@ -103,10 +103,10 @@ def _check_question(q, where):
 
 
 def load_questions(path):
-    """Load 3 rounds x 3 questions + 1 tiebreaker (fsm_specification §2).
+    """Load 3 rounds x 3 questions + 1 tiebreaker (sprint_1_fsm.md §2).
 
     Returns a list of 10 question dicts in play order, each with the
-    QUESTION payload fields of protocol_blueprint.md §3.5 plus "answer".
+    QUESTION payload fields of sprint_1_protocol.md §3.5 plus "answer".
     """
     with open(path, encoding="utf-8") as f:
         bank = json.load(f)
@@ -137,11 +137,11 @@ def load_questions(path):
 
 
 # ---------------------------------------------------------------------------
-# Per-connection and per-game state (concurrency_design.md §1.2)
+# Per-connection and per-game state (sprint_2_concurrency.md §1.2)
 # ---------------------------------------------------------------------------
 
 class Connection:
-    """One TCP connection and its buffers (concurrency_design.md §1.2)."""
+    """One TCP connection and its buffers (sprint_2_concurrency.md §1.2)."""
 
     def __init__(self, sock, addr):
         """Wrap an accepted socket; role stays None until CONNECT (§2.4)."""
@@ -164,7 +164,7 @@ class Room:
     """The one game room and its FSM data (concurrency §1.2, §5.1)."""
 
     def __init__(self, questions):
-        """Fresh room in WAITING_FOR_PLAYERS (fsm_specification.md T1, T16)."""
+        """Fresh room in WAITING_FOR_PLAYERS (sprint_1_fsm.md T1, T16)."""
         self.state = WAITING_FOR_PLAYERS
         self.questions = questions
         self.players = {}                  # role -> Connection
@@ -175,7 +175,7 @@ class Room:
         self.wagers = {p.PLAYER_1: None, p.PLAYER_2: None}
         self.history = []
         self.deadline = None               # time.monotonic() value or None
-        # Reconnection (protocol_blueprint.md §4.6, fsm_specification §3.4)
+        # Reconnection (sprint_1_protocol.md §4.6, sprint_1_fsm.md §3.4)
         self.away = {}                     # role -> grace deadline
         self.resume_state = None           # PLAYER_TURN / WAGER_TURN
         self.paused_left = None            # window seconds left at pause
@@ -211,7 +211,7 @@ class TriviaServer:
     """selectors event loop plus FSM handlers (concurrency §2, §3)."""
 
     def __init__(self, port, questions, grace=p.GRACE_PERIOD):
-        """INIT entry actions (fsm_specification.md §2, concurrency §2.2)."""
+        """INIT entry actions (sprint_1_fsm.md §2, concurrency §2.2)."""
         self.port = port
         self.grace = grace
         self.questions = questions
@@ -235,7 +235,7 @@ class TriviaServer:
                  self.room.state)
 
     def run(self):
-        """Main loop in the order of concurrency_design.md §2.5."""
+        """Main loop in the order of sprint_2_concurrency.md §2.5."""
         while True:
             events = self.selector.select(self._select_timeout())
             self.check_grace()                          # 1. expired grace
@@ -266,14 +266,14 @@ class TriviaServer:
     # ----- socket handlers --------------------------------------------------
 
     def accept_client(self):
-        """Accept one connection (concurrency_design.md §2.3)."""
+        """Accept one connection (sprint_2_concurrency.md §2.3)."""
         try:
             sock, addr = self.listen_sock.accept()
         except BlockingIOError:
             return
         sock.setblocking(False)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-        # Keepalive timers from protocol_blueprint.md §4.4 (Linux names).
+        # Keepalive timers from sprint_1_protocol.md §4.4 (Linux names).
         for opt, value in (("TCP_KEEPIDLE", 10), ("TCP_KEEPINTVL", 5),
                            ("TCP_KEEPCNT", 3)):
             if hasattr(socket, opt):
@@ -311,7 +311,7 @@ class TriviaServer:
             return
         for frame in frames:
             # A frame that ended the game or this connection drops the rest
-            # of the buffer (concurrency_design.md §3.5).
+            # of the buffer (sprint_2_concurrency.md §3.5).
             if conn.closed or conn.close_after_flush:
                 break
             self.dispatch(conn, frame)
@@ -349,7 +349,7 @@ class TriviaServer:
                 self.queue(conn, msg)
 
     def close_connection(self, conn):
-        """unregister, shutdown, close (concurrency_design.md §2.6 step 3)."""
+        """unregister, shutdown, close (sprint_2_concurrency.md §2.6 step 3)."""
         if conn.closed:
             return
         conn.closed = True
@@ -377,10 +377,10 @@ class TriviaServer:
                 c.closed for c in self.room.players.values()):
             self.cleanup()
 
-    # ----- dispatch (fsm_specification.md §3.2) -----------------------------
+    # ----- dispatch (sprint_1_fsm.md §3.2) -----------------------------
 
     def dispatch(self, conn, frame):
-        """Decode, validate and route one frame (fsm_specification.md §3.2)."""
+        """Decode, validate and route one frame (sprint_1_fsm.md §3.2)."""
         try:
             msg = p.decode_frame(frame)
             p.validate_client_msg(msg)
@@ -422,7 +422,7 @@ class TriviaServer:
     # ----- CONNECT (fsm T2, T3, T4; concurrency §2.4) -----------------------
 
     def on_connect(self, conn, msg):
-        """Registration rules of concurrency_design.md §2.4."""
+        """Registration rules of sprint_2_concurrency.md §2.4."""
         room = self.room
         if conn.role is not None:
             self.send_error(conn, p.OUT_OF_TURN,
@@ -478,7 +478,7 @@ class TriviaServer:
         self.start_game()
 
     def start_game(self):
-        """GAME_START entry actions and T4 (fsm_specification.md §2, §3.1)."""
+        """GAME_START entry actions and T4 (sprint_1_fsm.md §2, §3.1)."""
         room = self.room
         room.state = GAME_START
         log.info("State -> %s", room.state)
@@ -511,7 +511,7 @@ class TriviaServer:
         self.broadcast(p.make_msg(p.QUESTION, p.SERVER_ID, payload))
 
     def on_move(self, conn, msg):
-        """Four ordered MOVE checks of concurrency_design.md §3.3 (fsm T5)."""
+        """Four ordered MOVE checks of sprint_2_concurrency.md §3.3 (fsm T5)."""
         room = self.room
         payload = msg["payload"]
         if room.state == PAUSED:
@@ -544,7 +544,7 @@ class TriviaServer:
             self.close_round()
 
     def on_wager(self, conn, msg):
-        """WAGER checks of fsm_specification.md T11 and §3.2."""
+        """WAGER checks of sprint_1_fsm.md T11 and §3.2."""
         room = self.room
         if room.state == PAUSED:
             self.send_error(conn, p.OUT_OF_TURN,
@@ -669,7 +669,7 @@ class TriviaServer:
     # ----- game over, disconnects, cleanup (fsm T15, T16, §3.3) ------------
 
     def end_game(self, result, winner, reason):
-        """GAME_OVER entry and T15 (fsm_specification §2, concurrency §2.6)."""
+        """GAME_OVER entry and T15 (sprint_1_fsm.md §2, concurrency §2.6)."""
         room = self.room
         room.state = GAME_OVER
         room.deadline = None
@@ -772,7 +772,7 @@ class TriviaServer:
                 self.queue(c, self.resume_msg(r))
 
     def resume_msg(self, role):
-        """STATE_RESUME for one player (protocol_blueprint.md §3.14)."""
+        """STATE_RESUME for one player (sprint_1_protocol.md §3.14)."""
         room = self.room
         q = room.current()
         left = room.time_left() if room.state != PAUSED else room.paused_left
@@ -826,7 +826,7 @@ class TriviaServer:
         """Ctrl+C: GAME_OVER if in a game, then close (concurrency §2.6).
 
         A running game ends as DRAW / server_shutdown (blueprint §3.12,
-        fsm_specification.md §3.3). One send() per connection is the
+        sprint_1_fsm.md §3.3). One send() per connection is the
         "last flush attempt"; anything left unsent is dropped.
         """
         log.info("Shutting down")
@@ -850,7 +850,7 @@ class TriviaServer:
 
 
 def main(argv=None):
-    """Parse args, load questions, run the loop (fsm_specification.md INIT)."""
+    """Parse args, load questions, run the loop (sprint_1_fsm.md INIT)."""
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s [%(levelname)s] %(message)s",

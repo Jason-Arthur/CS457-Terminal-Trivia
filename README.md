@@ -30,10 +30,10 @@ on separate subnets of a network built in Cisco Modeling Labs (CML), joined by o
 
 | File | Description |
 |---|---|
-| [`sow_template.md`](sow_template.md) | Statement of Work: game scope, protocol summary, and plans for every sprint. |
-| [`docs/protocol_blueprint.md`](docs/protocol_blueprint.md) | Application protocol: TCP framing, the message envelope, all 13 message schemas, error codes, and the socket lifecycle. |
-| [`docs/fsm_specification.md`](docs/fsm_specification.md) | Server game state machine: a Mermaid diagram plus state, transition, error and disconnect tables. |
-| [`docs/concurrency_design.md`](docs/concurrency_design.md) | Server concurrency architecture: the single-threaded `selectors` event loop, connection lifecycle, state isolation, and score storage and broadcast. |
+| [`sprint_0_sow.md`](sprint_0_sow.md) | Statement of Work: game scope, protocol summary, and plans for every sprint. |
+| [`sprint_1_protocol.md`](sprint_1_protocol.md) | Application protocol: TCP framing, the message envelope, all 13 message schemas, error codes, and the socket lifecycle. |
+| [`sprint_1_fsm.md`](sprint_1_fsm.md) | Server game state machine: a Mermaid diagram plus state, transition, error, disconnect and reconnect tables. |
+| [`sprint_2_concurrency.md`](sprint_2_concurrency.md) | Server concurrency architecture: the single-threaded `selectors` event loop, connection lifecycle, state isolation, and score storage and broadcast. |
 | [`docs/sequence_diagram.md`](docs/sequence_diagram.md) | Mermaid sequence diagram and narrative for a full game: joining, move validation, `ERROR` branches, `STATE_UPDATE` broadcasts, tiebreaker, and game over. |
 | [`docs/ai_prompts.md`](docs/ai_prompts.md) | AI usage policy, constraint strategy, base system prompt, and a per-sprint prompt log. |
 | [`server.py`](server.py) | The game server: one `selectors` event loop that runs the game state machine for two players. |
@@ -46,6 +46,8 @@ on separate subnets of a network built in Cisco Modeling Labs (CML), joined by o
 | [`sprint_4_network_report.md`](sprint_4_network_report.md) | Sprint 4 network verification report (router and client outputs, DNS capture). |
 | [`sprint_4_topology.yaml`](sprint_4_topology.yaml) | CML lab export: the four nodes, the External Connector, their links and the router configuration. Import it into CML to rebuild the network. |
 | [`sprint_4_dns_lookup.pcap`](sprint_4_dns_lookup.pcap) | Packet capture of a client resolving `server.arthur.edu` through the router. |
+| [`sprint_5_degraded_network.pcap`](sprint_5_degraded_network.pcap) | Packet capture of a full game on the server link with added latency, jitter and packet loss (retransmissions, duplicate ACKs and a reconnect). |
+| [`sprint_5_report.md`](sprint_5_report.md) | Link impairment and reconnection tests (Wireshark analysis, console logs), the concurrency model and library choices, and a project retrospective. |
 
 ---
 
@@ -285,7 +287,7 @@ One Cisco IOSv router, `JA-R1`, connects all three subnets directly.
 
 `JA-R1` is also the DHCP server for both client subnets and the authoritative DNS server for
 `server.arthur.edu`. The router configuration is in
-[`cml/r1_config.txt`](cml/r1_config.txt), and section 5 of the [SOW](sow_template.md) has the
+[`cml/r1_config.txt`](cml/r1_config.txt), and section 5 of the [SOW](sprint_0_sow.md) has the
 full plan.
 
 ---
