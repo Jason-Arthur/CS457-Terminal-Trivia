@@ -44,7 +44,7 @@ for.
 | `selector` | `selectors.DefaultSelector()`; maps each registered socket to its `Connection` (via `data=`) | Whole process |
 | `listen_sock` | TCP socket bound to `0.0.0.0:5457`, `listen(5)`, non-blocking, registered for `EVENT_READ` | Whole process |
 | `Connection` | `sock`, `addr`, `inbuf` (bytearray, max 4096 bytes without `\n`), `outbuf` (bytearray of queued frames), `role` (`None`, `"Player_1"`, `"Player_2"`), `name`, `close_after_flush` flag | One TCP connection |
-| `Room` | FSM `state`, `players` (role to `Connection`), question list and `q_index`, `open_windows` (set of roles whose window is open), `answers`, `scores`, `wagers`, `history`, `deadline` | One game; reset in `CLEANUP` |
+| `Room` | FSM `state`, `players` (role to `Connection`), question list and `q_index`, `open_windows` (set of roles whose window is open), `answers`, `scores`, `wagers`, `history`, `deadline`, plus `away` (role to grace deadline), `resume_state` and `paused_left` for reconnection | One game; reset in `CLEANUP`. Outlives any one `Connection`, which is what lets a player reconnect |
 
 All of these live in the single server thread. Nothing is shared with any other thread.
 
@@ -186,6 +186,10 @@ Teardown has two triggers: the game ending normally (`T9`, `T13`, `T14` in the F
    replaces the old one (scores, `q_index`, `answers`, `wagers`, `history` all cleared) and the state
    returns to `WAITING_FOR_PLAYERS`.
 
+A lost link mid-game does not start teardown at all. The `Connection` is closed (step 3 only),
+but the `Room` keeps the role and the game moves to `PAUSED` (FSM Section 3.4). Teardown starts
+later only if the grace period ends.
+
 A lobby disconnect (only `Player_1` present) skips steps 1 and 2: the socket is closed and the room
 goes straight back to waiting with no forfeit. Server shutdown (Ctrl+C) is caught around the loop:
 the server queues `GAME_OVER` (`DRAW`, `winner: null`, `reason: server_shutdown`) if a game is
@@ -228,6 +232,7 @@ multi-threaded server, and why it cannot happen here.
 | `room.deadline` | open window, `check_deadline`, `GAME_OVER` | A timer fires after the game ended and moves it back to `EVALUATE_MOVE` | `GAME_OVER` sets `deadline = None`; `check_deadline` does nothing when it is `None` |
 | `room.q_index` and current `question_id` | `EVALUATE_MOVE`, `CHECK_WIN_DRAW`, `MOVE` validation | A late `MOVE` is checked against the old `question_id` while another thread advances to the next question, and is scored on the wrong question | Advancing the index and queuing the next `QUESTION` happen inside one handler; a later `MOVE` with the old id gets `OUT_OF_TURN` |
 | `room.scores` and `room.history` | `EVALUATE_MOVE`, `WAGER_REQUEST`, `GAME_OVER` | Read-modify-write (`scores[p] += points`) lost when two threads update together | Only `EVALUATE_MOVE` writes scores, once per question, inside one handler |
+| `room.away`, `room.resume_state`, `room.paused_left` | lost link, `CONNECT` (rejoin), `check_grace` | The grace timer forfeits a player in the same instant their rejoin `CONNECT` is being handled, so the player is attached to a game that just ended | `check_grace` runs at the top of the loop, before any dispatch; a rejoin is accepted only while `room.state` is `PAUSED` and the role is still in `away` |
 | `room.wagers` | `WAGER`, `check_deadline` | Wager recorded after the timer already sent `QUESTION TB` | Same pattern as answers: the window is closed before the `TB` question is queued |
 | `Connection.inbuf` | `service_read` for that connection only | Two threads reading one socket and interleaving partial frames | Each connection's buffer is read by one handler at a time; frames are dispatched in arrival order |
 | `Connection.outbuf` | `queue()` (any handler), `service_write` | Two broadcasts interleave bytes on the wire and the client sees half a frame | `queue()` appends a whole frame at once; `send()` only ever takes bytes from the front |
@@ -366,4 +371,5 @@ If one player's socket fails while the broadcast is being flushed, that is a nor
 | `STATE_UPDATE` payload and scoring values | Blueprint 3.9, 3.1 |
 | Wager rules | Blueprint 3.7, 3.8; FSM T10 to T12 |
 | Disconnect handling, keepalive, forfeit | Blueprint Section 4; FSM 3.3 |
+| Grace period, `PAUSED`, `PLAYER_STATUS`, `STATE_RESUME` | Blueprint 3.13, 3.14, 4.6; FSM 3.4 (T17 to T19) |
 | `sendall()` replaced by `outbuf` + `send()` on the server | Change from blueprint 1.2, required by non-blocking sockets |

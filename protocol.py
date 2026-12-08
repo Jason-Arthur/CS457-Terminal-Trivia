@@ -26,8 +26,13 @@ PLAYER_2 = "Player_2"
 ROLES = (PLAYER_1, PLAYER_2)
 ANSWER_CHOICES = ("A", "B", "C", "D")
 ANSWER_TIME_LIMIT = 15    # seconds per answer or wager window (Section 3.5)
+GRACE_PERIOD = 60         # seconds a dropped player has to rejoin (Sec. 4.6)
 
-# The 11 message types (Section 3.1). No others are allowed.
+# Player connection status carried by PLAYER_STATUS (Section 3.13).
+TEMPORARILY_DISCONNECTED = "TEMPORARILY_DISCONNECTED"
+RECONNECTED = "RECONNECTED"
+
+# The 13 message types (Section 3.1). No others are allowed.
 CONNECT = "CONNECT"
 LOBBY_WAIT = "LOBBY_WAIT"
 GAME_START = "GAME_START"
@@ -39,10 +44,13 @@ STATE_UPDATE = "STATE_UPDATE"
 ERROR = "ERROR"
 DISCONNECT = "DISCONNECT"
 GAME_OVER = "GAME_OVER"
+PLAYER_STATUS = "PLAYER_STATUS"
+STATE_RESUME = "STATE_RESUME"
 
 CLIENT_TO_SERVER = frozenset({CONNECT, MOVE, WAGER, DISCONNECT})
 SERVER_TO_CLIENT = frozenset({LOBBY_WAIT, GAME_START, QUESTION, WAGER_REQUEST,
-                              STATE_UPDATE, ERROR, GAME_OVER})
+                              STATE_UPDATE, ERROR, GAME_OVER,
+                              PLAYER_STATUS, STATE_RESUME})
 
 # The 10 error codes (Section 3.10). No others are allowed.
 MALFORMED_MESSAGE = "MALFORMED_MESSAGE"

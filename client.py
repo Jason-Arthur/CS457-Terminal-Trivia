@@ -15,6 +15,7 @@ import argparse
 import os
 import selectors
 import socket
+import struct
 import sys
 
 import protocol as p
@@ -131,6 +132,7 @@ class TriviaClient:
         self.mode = NO_INPUT
         self.done = False
         self.exit_code = 0
+        self.in_game = False       # True from GAME_START until GAME_OVER
 
     # ----- sending ----------------------------------------------------------
 
@@ -170,7 +172,7 @@ class TriviaClient:
                         break
         except KeyboardInterrupt:
             print()
-            self.quit()
+            self.abort()
         finally:
             self.selector.close()
             self.sock.close()
@@ -253,9 +255,34 @@ class TriviaClient:
         print("You left the game.")
         self.done = True
 
+    def abort(self):
+        """Ctrl+C: drop the connection without DISCONNECT (blueprint §4.6).
+
+        SO_LINGER with a zero timeout makes close() send a TCP RST, as a
+        crash or a pulled cable would, so the server sees
+        ConnectionResetError and holds the seat instead of forfeiting.
+        Typing 'quit' is the way to leave for good.
+        """
+        try:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                                 struct.pack("ii", 1, 0))
+        except OSError:
+            pass
+        print("Connection dropped.")
+        self.rejoin_hint()
+        self.done = True
+        self.exit_code = 1
+
+    def rejoin_hint(self):
+        """Tell a dropped player how to get back into the game."""
+        if self.in_game:
+            print(f"Run client.py again and enter the same name within "
+                  f"{p.GRACE_PERIOD} s to rejoin the game.")
+
     def lost_connection(self):
         """Server gone: message and clean exit (protocol_blueprint.md §4.5)."""
         print("\nLost connection to server.")
+        self.rejoin_hint()
         self.done = True
         self.exit_code = 1
 
@@ -271,6 +298,8 @@ class TriviaClient:
             p.WAGER_REQUEST: self.on_wager_request,
             p.ERROR: self.on_error,
             p.GAME_OVER: self.on_game_over,
+            p.PLAYER_STATUS: self.on_player_status,
+            p.STATE_RESUME: self.on_state_resume,
         }
         handler = handlers.get(msg["msg_type"])
         if handler is not None:
@@ -288,6 +317,7 @@ class TriviaClient:
         """GAME_START (protocol_blueprint.md §3.4)."""
         self.my_id = payload["your_id"]
         self.names = payload["players"]
+        self.in_game = True
         print(f"\n{RULE}\n  TERMINAL TRIVIA\n{RULE}")
         for role in p.ROLES:
             you = "  (you)" if role == self.my_id else ""
@@ -353,8 +383,63 @@ class TriviaClient:
             self.done = True
             self.exit_code = 1
 
+    def on_player_status(self, payload):
+        """PLAYER_STATUS: a player dropped or came back (blueprint §3.13)."""
+        if payload["player_id"] == self.my_id:
+            return
+        name = payload["player_name"]
+        if payload["status"] == p.TEMPORARILY_DISCONNECTED:
+            if self.mode in (ASK_ANSWER, ASK_WAGER):
+                print()
+            self.mode = NO_INPUT
+            print(f"[PAUSED] {name} lost connection. The game is paused "
+                  f"while they have {payload['grace_period']} s to rejoin.")
+        else:
+            print(f"[RESUMED] {name} is back.")
+
+    def on_state_resume(self, payload):
+        """STATE_RESUME: rebuild the screen after a reconnect (§3.14)."""
+        self.my_id = payload["your_id"]
+        self.names = payload["players"]
+        self.in_game = True
+        print(f"\n{RULE}\n  GAME RESUMED  "
+              f"({payload['questions_completed']} of "
+              f"{payload['total_questions']} questions played)\n{RULE}")
+        self.print_scores(payload["scores"])
+        if payload["paused"]:
+            waiting = ", ".join(self.names.get(r, r)
+                                for r in payload["waiting_for"])
+            self.mode = NO_INPUT
+            print(f"Still waiting for {waiting} to reconnect...")
+            return
+        left = payload["time_left"]
+        if payload["phase"] == "PLAYER_TURN":
+            q = payload["question"]
+            self.question = q
+            print(f"\nRound {q['round']}, Question {q['question_number']}"
+                  if q["question_id"] != "TB" else "\nTIEBREAKER")
+            print(q["text"])
+            for letter in p.ANSWER_CHOICES:
+                print(f"   {letter}) {q['choices'][letter]}")
+            if payload["your_turn"]:
+                self.prompt(ASK_ANSWER, f">> Your Turn: answer A-D within "
+                                        f"{left} s: ")
+            else:
+                self.mode = NO_INPUT
+                print(f"Your answer {payload['your_answer']} is locked in. "
+                      f"Waiting for {self.opponent()}...")
+        elif payload["phase"] == "WAGER_TURN":
+            self.max_wager = payload["max_wager"]
+            if payload["your_turn"]:
+                self.prompt(ASK_WAGER, f">> Your Turn: wager 0 to "
+                                       f"{self.max_wager} within {left} s: ")
+            else:
+                self.mode = NO_INPUT
+                print(f"Wager locked in. Waiting for {self.opponent()}...")
+
     def on_game_over(self, payload):
         """GAME_OVER: final result (protocol_blueprint.md §3.12)."""
+        self.in_game = False
         self.mode = NO_INPUT
         print(f"\n{RULE}\n  GAME OVER\n{RULE}")
         winner = payload["winner"]
@@ -364,6 +449,7 @@ class TriviaClient:
             "tied_after_tiebreaker": "still tied after the tiebreaker",
             "opponent_quit": "opponent quit",
             "opponent_disconnected": "opponent disconnected",
+            "reconnect_timeout": "opponent did not reconnect in time",
             "server_shutdown": "the server was shut down",
         }
         why = reasons.get(payload["reason"], payload["reason"])

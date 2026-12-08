@@ -41,6 +41,12 @@ stateDiagram-v2
         WAGER_TURN --> WAGER_TURN : valid WAGER / record amount<br/>amount out of range / ERROR INVALID_WAGER<br/>MOVE or 2nd WAGER / ERROR OUT_OF_TURN
         WAGER_TURN --> PLAYER_TURN : both wagers in OR 15 s timer expired<br/>missing wager = 0, send QUESTION TB
 
+        PLAYER_TURN --> PAUSED : player link lost (EOF, RST, keepalive)<br/>freeze clock, PLAYER_STATUS to opponent
+        WAGER_TURN --> PAUSED : player link lost<br/>freeze clock, PLAYER_STATUS to opponent
+        PAUSED --> PAUSED : 2nd player link lost / hold them too<br/>MOVE or WAGER / ERROR OUT_OF_TURN<br/>CONNECT with other name / ERROR LOBBY_FULL
+        PAUSED --> PLAYER_TURN : CONNECT with held name, nobody else away<br/>reattach, restart clock, STATE_RESUME to both
+        PAUSED --> WAGER_TURN : CONNECT with held name, nobody else away<br/>reattach, restart clock, STATE_RESUME to both
+
         note right of PLAYER_TURN
             The answer window is the player's turn.
             Both players answer the same question at once.
@@ -49,7 +55,8 @@ stateDiagram-v2
     }
 
     CHECK_WIN_DRAW --> GAME_OVER : 9 done and scores differ / WIN most_points<br/>tiebreaker scored / WIN tiebreaker or DRAW
-    IN_GAME --> GAME_OVER : any player DISCONNECT, EOF, RST or keepalive timeout<br/>FORFEIT, opponent wins
+    IN_GAME --> GAME_OVER : player sends DISCONNECT or FRAME_TOO_LARGE<br/>FORFEIT, opponent_quit / opponent_disconnected
+    PAUSED --> GAME_OVER : grace period (60 s) ends<br/>FORFEIT, reconnect_timeout
     IN_GAME --> GAME_OVER : server Ctrl+C<br/>DRAW, server_shutdown
 
     GAME_OVER --> CLEANUP : send GAME_OVER to remaining player(s)
@@ -57,8 +64,12 @@ stateDiagram-v2
     CLEANUP --> [*] : server shutdown (Ctrl+C)
 ```
 
-`IN_GAME` is a composite state. Entering it from the lobby always starts at `GAME_START`. It exists so that the disconnect rule ("any disconnect after the
-game starts is a forfeit") is drawn once instead of once per inner state.
+`IN_GAME` is a composite state. Entering it from the lobby always starts at `GAME_START`. It exists so that the quit rule ("quitting on purpose after the
+game starts is a forfeit") is drawn once instead of once per inner state. A lost link is different:
+it moves the game into `PAUSED` until the player reconnects or the grace period ends (Section 3.4).
+A disconnect can only be handled between two dispatches, when the room is in `PLAYER_TURN` or
+`WAGER_TURN`, because `GAME_START`, `EVALUATE_MOVE` and `CHECK_WIN_DRAW` are passed through inside
+one handler.
 
 ---
 
@@ -73,6 +84,7 @@ game starts is a forfeit") is drawn once instead of once per inner state.
 | `EVALUATE_MOVE` | The window is closed; no more `MOVE`s are accepted for this question. | Compare each recorded answer to the correct one, award 100 / 200 / 300 points (or apply the wager for `TB`), broadcast `STATE_UPDATE`. | `CHECK_WIN_DRAW` |
 | `CHECK_WIN_DRAW` | Decides what comes next. | Look at the question index and the scores. | `PLAYER_TURN`, `WAGER_TURN`, or game decided |
 | `WAGER_TURN` | Tiebreaker wager window (only if tied after round 3). | Send each player `WAGER_REQUEST` with `max_wager` = their score, start a 15 s timer. | `PLAYER_TURN` (tiebreaker question) |
+| `PAUSED` | A player's link dropped mid-game; their seat is held for the grace period (default 60 s). | Save the state being paused and the seconds left on the clock, clear the deadline, start the grace timer, send `PLAYER_STATUS` to the other player. | the paused state, or `GAME_OVER` |
 | `GAME_OVER` | Final result is known. | Broadcast `GAME_OVER` with `result`, `winner`, `reason`, `final_scores`. Sends are wrapped in `try/except` because a player may already be gone. | `CLEANUP` |
 | `CLEANUP` | Tearing down the finished game. | `shutdown()` and `close()` both client sockets, clear per-connection buffers, reset scores, question index, wagers and roles. | `WAITING_FOR_PLAYERS` (next game) |
 
@@ -100,6 +112,9 @@ game starts is a forfeit") is drawn once instead of once per inner state.
 | T14 | `CHECK_WIN_DRAW` | (automatic) | tiebreaker scored, still tied | `result: DRAW`, `reason: tied_after_tiebreaker` | `GAME_OVER` |
 | T15 | `GAME_OVER` | (automatic) | | send `GAME_OVER` | `CLEANUP` |
 | T16 | `CLEANUP` | (automatic) | | close sockets, reset room | `WAITING_FOR_PLAYERS` |
+| T17 | `PLAYER_TURN`, `WAGER_TURN`, `PAUSED` | EOF, `ConnectionResetError`, `BrokenPipeError`, `ConnectionAbortedError` or keepalive `TimeoutError` from a player | | mark `TEMPORARILY_DISCONNECTED`, freeze clock, start grace timer, send `PLAYER_STATUS` | `PAUSED` |
+| T18 | `PAUSED` | `CONNECT` | `player_name` matches a held player | attach new socket to the held role, `PLAYER_STATUS RECONNECTED` to the other player; if nobody else is away, restart the clock with the saved seconds; send `STATE_RESUME` to both | paused state, or `PAUSED` if the other player is still away |
+| T19 | `PAUSED` | grace timer expired | | `result: FORFEIT`, `reason: reconnect_timeout` (`DRAW` if both are away) | `GAME_OVER` |
 
 Tiebreaker scoring in `EVALUATE_MOVE`: a correct answer adds `2 x wager`; a wrong or missing answer
 subtracts `wager`.
@@ -123,26 +138,48 @@ the offending client only, discards the message, and keeps going.
 | `EVALUATE_MOVE`, `CHECK_WIN_DRAW`, `GAME_START` | any `MOVE` / `WAGER` (no window open) | `ERROR OUT_OF_TURN` |
 | `WAGER_TURN` | `WAGER` amount < 0, > score, or not an integer | `ERROR INVALID_WAGER`; window stays open |
 | `WAGER_TURN` | `MOVE`, or a second `WAGER` | `ERROR OUT_OF_TURN` |
-| any after `GAME_START` | a new client sends `CONNECT` | `ERROR LOBBY_FULL`, close that new socket only |
+| `PAUSED` | any `MOVE` / `WAGER` | `ERROR OUT_OF_TURN` ("The game is paused") |
+| `WAITING_FOR_PLAYERS` | `CONNECT` with the name `Player_1` already uses | `ERROR INVALID_NAME` (names identify a returning player) |
+| any after `GAME_START` | a new client sends `CONNECT` (except a held player rejoining, T18) | `ERROR LOBBY_FULL`, close that new socket only |
 | any | a player who has already joined sends `CONNECT` again | `ERROR OUT_OF_TURN`; role and name unchanged |
 | any | more than 4096 bytes buffered without `\n` | `ERROR FRAME_TOO_LARGE`, then treat as a disconnect of that player |
 
 ### 3.3 Disconnects
 
 A disconnect is any of: a `DISCONNECT` message, `recv()` returning `b""` (EOF/FIN),
-`ConnectionResetError`, `BrokenPipeError`, `ConnectionAbortedError`, or `TimeoutError` from TCP
-keepalive. All of them call the same `handle_client_disconnect(player)`.
+`ConnectionResetError`, `BrokenPipeError`, `ConnectionAbortedError`, `TimeoutError` from TCP
+keepalive, or a `FRAME_TOO_LARGE` violation. All of them call the same
+`handle_client_disconnect(player)`. A `DISCONNECT` message or `FRAME_TOO_LARGE` is final; every
+other kind is a lost link that may be temporary.
 
 | State when it happens | Result |
 |---|---|
 | `WAITING_FOR_PLAYERS` (only `Player_1` connected) | Remove `Player_1`, close the socket, stay in `WAITING_FOR_PLAYERS`. No game existed, so there is no forfeit. |
-| Any state inside `IN_GAME`, one player drops | `GAME_OVER` with `result: FORFEIT`, `winner` = the remaining player, `reason: opponent_quit` (for `DISCONNECT`) or `opponent_disconnected` (for EOF / exceptions). Then `CLEANUP`. |
-| Inside `IN_GAME`, both players drop | `GAME_OVER` is attempted; both sends fail and are caught. Then `CLEANUP`. |
+| Inside `IN_GAME`, a player sends `DISCONNECT` (or `FRAME_TOO_LARGE`) | `GAME_OVER` with `result: FORFEIT`, `winner` = the other player, `reason: opponent_quit` (or `opponent_disconnected`). Then `CLEANUP`. |
+| Inside `IN_GAME`, a player's link is lost | T17: the player is `TEMPORARILY_DISCONNECTED` and the room is `PAUSED` (Section 3.4). |
+| `PAUSED`, the other player's link is lost too | T17 again: both are held. The first grace period to end finishes the game as a `DRAW`, `reason: reconnect_timeout`. Then `CLEANUP`. |
 | `GAME_OVER` or `CLEANUP` | Ignored; the sockets are being closed anyway. |
 | Inside `IN_GAME`, the server is stopped (Ctrl+C) | `GAME_OVER` with `result: DRAW`, `winner: null`, `reason: server_shutdown` and the scores so far, one last flush attempt, then the server exits. In `WAITING_FOR_PLAYERS` the sockets are just closed. |
 
 A pending 15 s timer is cancelled on entry to `GAME_OVER`, so a timer that fires late can never
 move a finished game back into `EVALUATE_MOVE`.
+
+### 3.4 Reconnection
+
+The server keeps everything about the game in its `Room` object, not in the socket, so losing a
+socket loses nothing. On T17 the room saves the state it paused (`PLAYER_TURN` or `WAGER_TURN`)
+and the seconds left on the 15 s clock, then clears the deadline so the clock cannot expire while a
+player is away. Scores, the question index, locked-in answers, wagers and history stay as they
+were.
+
+A returning player is recognised by `player_name` (T18). The new socket takes over the held role,
+so every later message from it must carry that role as `player_id`. When the last absent player is
+back, the deadline is set to now plus the saved seconds and play continues from the same point.
+`STATE_RESUME` tells both clients the scores, the open question or wager, whose window is still
+open and how many seconds are left (protocol_blueprint.md Section 3.14).
+
+The grace timer is checked at the top of every pass of the event loop, next to the 15 s deadline,
+and the select timeout includes it, so the loop wakes up on time even if no packets arrive.
 
 ---
 

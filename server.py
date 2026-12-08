@@ -12,6 +12,7 @@ Usage:
 import argparse
 import json
 import logging
+import math
 import os
 import selectors
 import socket
@@ -43,18 +44,31 @@ PLAYER_TURN = "PLAYER_TURN"
 EVALUATE_MOVE = "EVALUATE_MOVE"
 CHECK_WIN_DRAW = "CHECK_WIN_DRAW"
 WAGER_TURN = "WAGER_TURN"
+PAUSED = "PAUSED"
 GAME_OVER = "GAME_OVER"
 CLEANUP = "CLEANUP"
 IN_GAME_STATES = frozenset({GAME_START, PLAYER_TURN, EVALUATE_MOVE,
-                            CHECK_WIN_DRAW, WAGER_TURN})
+                            CHECK_WIN_DRAW, WAGER_TURN, PAUSED})
 
 
 # ---------------------------------------------------------------------------
 # Command line (Sprint 3 assignment 2.1)
 # ---------------------------------------------------------------------------
 
+def grace_seconds(text):
+    """argparse type for -g: a reconnect grace period of 1-600 seconds."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{text}' is not a number")
+    if not 1 <= value <= 600:
+        raise argparse.ArgumentTypeError(
+            f"{value} is out of range (use 1-600)")
+    return value
+
+
 def parse_args(argv=None):
-    """Parse -h and -p for the server (Sprint 3 assignment 2.1)."""
+    """Parse -h, -p and -g for the server (Sprint 3 assignment 2.1)."""
     parser = argparse.ArgumentParser(
         description="Terminal Trivia server. Listens on 0.0.0.0 and runs "
                     "one 2-player game at a time.",
@@ -62,6 +76,10 @@ def parse_args(argv=None):
     parser.add_argument("-p", "--port", type=p.port_number, required=True,
                         help="TCP port to listen on (1024-65535; the "
                              "project uses 5457)")
+    parser.add_argument("-g", "--grace", type=grace_seconds,
+                        default=p.GRACE_PERIOD,
+                        help="seconds a dropped player has to reconnect "
+                             f"before forfeiting (default {p.GRACE_PERIOD})")
     return parser.parse_args(argv)
 
 
@@ -157,6 +175,10 @@ class Room:
         self.wagers = {p.PLAYER_1: None, p.PLAYER_2: None}
         self.history = []
         self.deadline = None               # time.monotonic() value or None
+        # Reconnection (protocol_blueprint.md §4.6, fsm_specification §3.4)
+        self.away = {}                     # role -> grace deadline
+        self.resume_state = None           # PLAYER_TURN / WAGER_TURN
+        self.paused_left = None            # window seconds left at pause
 
     def current(self):
         """The question that is open or was just closed."""
@@ -168,6 +190,18 @@ class Room:
             return None
         return max(0.0, self.deadline - time.monotonic())
 
+    def role_named(self, name):
+        """The role whose player chose `name`, or None."""
+        for role, conn in self.players.items():
+            if conn.name == name:
+                return role
+        return None
+
+
+def other_role(role):
+    """Player_1 <-> Player_2."""
+    return p.PLAYER_2 if role == p.PLAYER_1 else p.PLAYER_1
+
 
 # ---------------------------------------------------------------------------
 # Server
@@ -176,9 +210,10 @@ class Room:
 class TriviaServer:
     """selectors event loop plus FSM handlers (concurrency §2, §3)."""
 
-    def __init__(self, port, questions):
+    def __init__(self, port, questions, grace=p.GRACE_PERIOD):
         """INIT entry actions (fsm_specification.md §2, concurrency §2.2)."""
         self.port = port
+        self.grace = grace
         self.questions = questions
         self.selector = selectors.DefaultSelector()
         self.conns = set()
@@ -203,6 +238,7 @@ class TriviaServer:
         """Main loop in the order of concurrency_design.md §2.5."""
         while True:
             events = self.selector.select(self._select_timeout())
+            self.check_grace()                          # 1. expired grace
             self.check_deadline()                       # 1. expired window
             for key, mask in events:
                 if key.data is None:
@@ -221,6 +257,7 @@ class TriviaServer:
         """Wake for the deadline or a stuck flush (concurrency §2.5, §2.6)."""
         waits = [self.room.time_left()]
         now = time.monotonic()
+        waits += [max(0.0, d - now) for d in self.room.away.values()]
         waits += [max(0.0, c.flush_deadline - now) for c in self.conns
                   if c.flush_deadline is not None]
         waits = [w for w in waits if w is not None]
@@ -262,12 +299,15 @@ class TriviaServer:
                                           flush_first=True)
             return
         except PEER_GONE as e:
-            log.warning("Connection to %s lost abruptly: %s", conn.label(), e)
-            self.handle_client_disconnect(conn, "opponent_disconnected")
+            log.warning("Connection to %s lost abruptly: %s: %s",
+                        conn.label(), type(e).__name__, e)
+            self.handle_client_disconnect(conn, "opponent_disconnected",
+                                          temporary=True)
             return
         if frames is None:
             log.info("%s closed the connection (EOF)", conn.label())
-            self.handle_client_disconnect(conn, "opponent_disconnected")
+            self.handle_client_disconnect(conn, "opponent_disconnected",
+                                          temporary=True)
             return
         for frame in frames:
             # A frame that ended the game or this connection drops the rest
@@ -283,8 +323,10 @@ class TriviaServer:
         except BlockingIOError:
             return
         except PEER_GONE as e:
-            log.warning("Send to %s failed: %s", conn.label(), e)
-            self.handle_client_disconnect(conn, "opponent_disconnected")
+            log.warning("Send to %s failed: %s: %s", conn.label(),
+                        type(e).__name__, e)
+            self.handle_client_disconnect(conn, "opponent_disconnected",
+                                          temporary=True)
             return
         del conn.outbuf[:sent]
         if not conn.outbuf:
@@ -386,15 +428,25 @@ class TriviaServer:
             self.send_error(conn, p.OUT_OF_TURN,
                             "You have already joined.", p.CONNECT)
             return
+        name = msg["payload"]["player_name"]
+        if room.state == PAUSED and room.role_named(name) in room.away:
+            self.reattach(conn, room.role_named(name))           # T18
+            return
         if room.state != WAITING_FOR_PLAYERS:
             self.send_error(conn, p.LOBBY_FULL,
                             "A game is already in progress.", p.CONNECT)
             conn.close_after_flush = True
             return
-        name = msg["payload"]["player_name"]
         if not p.valid_player_name(name):
             self.send_error(conn, p.INVALID_NAME,
                             "Name must be 1-16 letters, digits, _ or -.",
+                            p.CONNECT)
+            return
+        if room.role_named(name) is not None:
+            # Names identify a returning player (blueprint §4.6), so two
+            # players in one game cannot share one.
+            self.send_error(conn, p.INVALID_NAME,
+                            f"The name '{name}' is already taken.",
                             p.CONNECT)
             return
         conn.name = name
@@ -450,6 +502,11 @@ class TriviaServer:
         """Four ordered MOVE checks of concurrency_design.md §3.3 (fsm T5)."""
         room = self.room
         payload = msg["payload"]
+        if room.state == PAUSED:
+            self.send_error(conn, p.OUT_OF_TURN,
+                            "The game is paused until the other player "
+                            "reconnects.", p.MOVE)
+            return
         if room.state != PLAYER_TURN:
             self.send_error(conn, p.OUT_OF_TURN,
                             "No question is open right now.", p.MOVE)
@@ -477,6 +534,11 @@ class TriviaServer:
     def on_wager(self, conn, msg):
         """WAGER checks of fsm_specification.md T11 and §3.2."""
         room = self.room
+        if room.state == PAUSED:
+            self.send_error(conn, p.OUT_OF_TURN,
+                            "The game is paused until the other player "
+                            "reconnects.", p.WAGER)
+            return
         if room.state != WAGER_TURN or conn.role not in room.open_windows:
             self.send_error(conn, p.OUT_OF_TURN,
                             "No wager is being requested from you.", p.WAGER)
@@ -600,6 +662,7 @@ class TriviaServer:
         room.state = GAME_OVER
         room.deadline = None
         room.open_windows = set()
+        room.away = {}
         log.info("State -> GAME_OVER: %s winner=%s reason=%s scores=%s",
                  result, winner, reason, room.scores)
         self.broadcast(p.make_msg(p.GAME_OVER, p.SERVER_ID, {
@@ -611,12 +674,16 @@ class TriviaServer:
         for conn in room.players.values():
             conn.close_after_flush = True
 
-    def handle_client_disconnect(self, conn, reason, flush_first=False):
+    def handle_client_disconnect(self, conn, reason, flush_first=False,
+                                 temporary=False):
         """One disconnect path for every case (blueprint §4.5, fsm §3.3).
 
         reason is "opponent_quit" for DISCONNECT and "opponent_disconnected"
         for EOF, socket errors and FRAME_TOO_LARGE. flush_first keeps the
         connection open long enough to deliver an ERROR already queued.
+        temporary is True for a lost link (EOF, ConnectionResetError,
+        BrokenPipeError, keepalive timeout): mid-game, the player is held
+        as TEMPORARILY_DISCONNECTED instead of forfeiting (blueprint §4.6).
         """
         room = self.room
         if flush_first:
@@ -631,11 +698,111 @@ class TriviaServer:
             del room.players[role]
             log.info("%s left the lobby; waiting for players", role)
             return
+        if room.state in IN_GAME_STATES and temporary:
+            self.hold_player(role)                                # T17
+            return
         if room.state in IN_GAME_STATES:
-            winner = p.PLAYER_2 if role == p.PLAYER_1 else p.PLAYER_1
+            winner = other_role(role)
             log.info("%s left mid-game: forfeit to %s", role, winner)
             self.end_game("FORFEIT", winner, reason)
         # GAME_OVER / CLEANUP: ignored, sockets are closing anyway.
+
+    # ----- reconnection (blueprint §4.6; fsm T17, T18, T19) ----------------
+
+    def hold_player(self, role):
+        """T17: keep the room, pause the clock, start the grace period."""
+        room = self.room
+        if room.state != PAUSED:
+            room.resume_state = room.state
+            room.paused_left = room.time_left()
+            room.deadline = None
+            room.state = PAUSED
+        room.away[role] = time.monotonic() + self.grace
+        left = ("no window open" if room.paused_left is None
+                else f"{room.paused_left:.1f} s left on the clock")
+        log.warning("%s (%s) is TEMPORARILY_DISCONNECTED; holding the game "
+                    "for %d s. Preserved: %s at %s, scores %s, %s",
+                    role, room.players[role].name, self.grace,
+                    room.resume_state, room.current()["question_id"],
+                    room.scores, left)
+        log.info("State -> %s", room.state)
+        self.broadcast(p.make_msg(p.PLAYER_STATUS, p.SERVER_ID, {
+            "player_id": role,
+            "player_name": room.players[role].name,
+            "status": p.TEMPORARILY_DISCONNECTED,
+            "grace_period": self.grace,
+        }))
+
+    def reattach(self, conn, role):
+        """T18: attach the new socket to the held slot, send STATE_RESUME."""
+        room = self.room
+        conn.role = role
+        conn.name = room.players[role].name
+        room.players[role] = conn
+        del room.away[role]
+        log.info("%s (%s) reconnected from %s:%d", role, conn.name,
+                 conn.addr[0], conn.addr[1])
+        other = room.players.get(other_role(role))
+        if other is not None:
+            self.queue(other, p.make_msg(p.PLAYER_STATUS, p.SERVER_ID, {
+                "player_id": role,
+                "player_name": conn.name,
+                "status": p.RECONNECTED,
+                "grace_period": self.grace,
+            }))
+        if not room.away:
+            room.state = room.resume_state
+            if room.paused_left is not None:
+                room.deadline = time.monotonic() + room.paused_left
+            log.info("State -> %s (resumed)", room.state)
+        for r, c in room.players.items():
+            if not c.closed:
+                self.queue(c, self.resume_msg(r))
+
+    def resume_msg(self, role):
+        """STATE_RESUME for one player (protocol_blueprint.md §3.14)."""
+        room = self.room
+        q = room.current()
+        left = room.time_left() if room.state != PAUSED else room.paused_left
+        left = None if left is None else math.ceil(left)
+        state = room.resume_state if room.state == PAUSED else room.state
+        question = None
+        if state == PLAYER_TURN:
+            question = {k: q[k] for k in ("question_id", "round",
+                                          "question_number", "text",
+                                          "choices", "points")}
+        return p.make_msg(p.STATE_RESUME, p.SERVER_ID, {
+            "your_id": role,
+            "players": {r: c.name for r, c in room.players.items()},
+            "scores": dict(room.scores),
+            "phase": state,
+            "question": question,
+            "questions_completed": len(room.history),
+            "total_questions": ROUNDS * QUESTIONS_PER_ROUND,
+            "your_turn": role in room.open_windows,
+            "your_answer": room.answers.get(role)
+            if state == PLAYER_TURN else None,
+            "max_wager": room.scores[role] if state == WAGER_TURN else None,
+            "time_left": left,
+            "paused": room.state == PAUSED,
+            "waiting_for": sorted(room.away),
+        })
+
+    def check_grace(self):
+        """T19: a grace period ran out; the absent player forfeits."""
+        room = self.room
+        now = time.monotonic()
+        expired = [r for r, d in room.away.items() if now >= d]
+        if not expired:
+            return
+        role = expired[0]
+        winner = other_role(role)
+        log.warning("%s did not reconnect within %d s", role, self.grace)
+        if winner in room.away:
+            # Both players are gone: nobody is left to receive a result.
+            self.end_game("DRAW", None, "reconnect_timeout")
+        else:
+            self.end_game("FORFEIT", winner, "reconnect_timeout")
 
     def cleanup(self):
         """CLEANUP and T16: fresh Room, back to WAITING_FOR_PLAYERS."""
@@ -681,7 +848,7 @@ def main(argv=None):
     except (OSError, ValueError) as e:
         log.error("Cannot load %s: %s", QUESTIONS_FILE, e)
         return 1
-    server = TriviaServer(args.port, questions)
+    server = TriviaServer(args.port, questions, args.grace)
     try:
         server.start()
     except OSError as e:

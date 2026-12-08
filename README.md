@@ -19,7 +19,10 @@ on separate subnets of a network built in Cisco Modeling Labs (CML), joined by o
 - **Ties:** if the scores are tied, each player wagers 0 up to their total score on one final
   question. A correct answer adds double the wager, and a wrong answer subtracts it. If the scores
   are still tied, the game is a draw.
-- **Disconnects:** a player who quits or drops mid-game forfeits, and the opponent wins.
+- **Disconnects:** a player who types `quit` mid-game forfeits, and the opponent wins. If a
+  player's connection drops instead (Ctrl+C, a closed window or a network failure), the game
+  pauses and the server holds their seat for 60 seconds. Running the client again with the same
+  name picks the game up exactly where it stopped, with the same scores, question and time left.
 
 ---
 
@@ -28,7 +31,7 @@ on separate subnets of a network built in Cisco Modeling Labs (CML), joined by o
 | File | Description |
 |---|---|
 | [`sow_template.md`](sow_template.md) | Statement of Work: game scope, protocol summary, and plans for every sprint. |
-| [`docs/protocol_blueprint.md`](docs/protocol_blueprint.md) | Application protocol: TCP framing, the message envelope, all 11 message schemas, error codes, and the socket lifecycle. |
+| [`docs/protocol_blueprint.md`](docs/protocol_blueprint.md) | Application protocol: TCP framing, the message envelope, all 13 message schemas, error codes, and the socket lifecycle. |
 | [`docs/fsm_specification.md`](docs/fsm_specification.md) | Server game state machine: a Mermaid diagram plus state, transition, error and disconnect tables. |
 | [`docs/concurrency_design.md`](docs/concurrency_design.md) | Server concurrency architecture: the single-threaded `selectors` event loop, connection lifecycle, state isolation, and score storage and broadcast. |
 | [`docs/sequence_diagram.md`](docs/sequence_diagram.md) | Mermaid sequence diagram and narrative for a full game: joining, move validation, `ERROR` branches, `STATE_UPDATE` broadcasts, tiebreaker, and game over. |
@@ -37,7 +40,7 @@ on separate subnets of a network built in Cisco Modeling Labs (CML), joined by o
 | [`client.py`](client.py) | The player program: connects to the server by hostname and shows questions, turn status and scores. |
 | [`protocol.py`](protocol.py) | Shared protocol code: message framing, the envelope, message types and error codes. |
 | [`questions.json`](questions.json) | The question bank: 3 rounds of 3 questions plus 1 tiebreaker. |
-| [`tests/`](tests/) | Automated tests built from the protocol and FSM specs, plus command-line checks (24 tests). |
+| [`tests/`](tests/) | Automated tests built from the protocol and FSM specs, plus command-line checks (26 tests). |
 | [`docs/sprint3_execution_log.md`](docs/sprint3_execution_log.md) | Console log of a full two-player game on localhost (Sprint 3). |
 | [`cml/r1_config.txt`](cml/r1_config.txt) | Paste-ready configuration for router `JA-R1`: gateways, DHCP pools, DNS record and NAT. |
 | [`sprint_4_network_report.md`](sprint_4_network_report.md) | Sprint 4 network verification report (router and client outputs, DNS capture). |
@@ -192,8 +195,14 @@ wrong answer **subtracts** it. If it is still tied after that, the game is a dra
 
 ### Leaving and playing again
 
-- To leave in the middle of a game, type `quit` and press **Enter** (or press **Ctrl + C**).
-  The other player wins by forfeit.
+- To leave in the middle of a game for good, type `quit` and press **Enter**. The other player
+  wins by forfeit.
+- If a player presses **Ctrl + C** or closes their window, the game pauses instead. Start the
+  client again (Step 5 or 6) and type the **same name** within 60 seconds to get back in. The
+  server sends both players the current scores and question, and the clock carries on from where
+  it stopped. After 60 seconds, the player who stayed wins by forfeit.
+- The server's waiting time can be changed with `-g`, for example
+  `python3 server.py -p 5457 -g 120` for two minutes.
 - After a game ends, the player windows close their connection. The server keeps running and
   is ready for the next game: just repeat Steps 5 and 6.
 - To stop the server, click on Window 1 and press **Ctrl + C**.
@@ -207,8 +216,9 @@ wrong answer **subtracts** it. If it is still tied after that, the game is a dra
 | `Cannot listen on port 5457: Address already in use` | A server is already running (perhaps in another window) | Use that server, or stop it with **Ctrl + C** first |
 | `[ERROR] Cannot connect to localhost (127.0.0.1) port 5457: Connection refused.` | The server is not running, or the port number is different | Start the server (Step 4) and use the same port |
 | `[ERROR] Unable to resolve DNS hostname ...` | The name after `-i` could not be found | Check the spelling. On one computer use `localhost` |
-| `[LOBBY_FULL] A game is already in progress.` | Two players are already playing | Wait for that game to finish, then connect again |
-| `[INVALID_NAME] ...` | The name has spaces or symbols, or is too long | Type a shorter name using only letters and numbers |
+| `[LOBBY_FULL] A game is already in progress.` | Two players are already playing, or you rejoined with a different name | Rejoining: use the exact name you had. Otherwise wait for that game to finish |
+| `[INVALID_NAME] ...` | The name has spaces or symbols, is too long, or the other player already has it | Type a different name using only letters and numbers |
+| `[PAUSED] ... lost connection` | The other player's connection dropped | Wait up to 60 seconds for them to rejoin |
 
 ### Playing on separate computers
 
@@ -241,9 +251,10 @@ From the project folder:
 python3 -m unittest discover -s tests
 ```
 
-The tests take about two seconds and should end with `Ran 24 tests ... OK`. They check the
+The tests take about five seconds and should end with `Ran 26 tests ... OK`. They check the
 message framing examples from the protocol blueprint, every error code, and full game behavior
-(joining, answering, scoring, forfeits) against a real server on your computer.
+(joining, answering, scoring, forfeits, dropping and rejoining) against a real server on your
+computer.
 
 ---
 
@@ -253,7 +264,7 @@ message framing examples from the protocol blueprint, every error code, and full
 - **Format:** one compact UTF-8 JSON object per message, terminated by `\n` (max 4096 bytes)
 - **Envelope:** `msg_type`, `player_id`, `payload`, `timestamp`
 - **Messages:** `CONNECT`, `LOBBY_WAIT`, `GAME_START`, `QUESTION`, `MOVE`, `WAGER_REQUEST`,
-  `WAGER`, `STATE_UPDATE`, `ERROR`, `DISCONNECT`, `GAME_OVER`
+  `WAGER`, `STATE_UPDATE`, `ERROR`, `DISCONNECT`, `GAME_OVER`, `PLAYER_STATUS`, `STATE_RESUME`
 
 ```text
 {"msg_type":"MOVE","player_id":"Player_1","payload":{"question_id":"R1Q1","answer":"B"},"timestamp":1727000015}\n
@@ -288,7 +299,7 @@ full plan.
 | 2 | Server concurrency and state synchronization design | Done |
 | 3 | Implementation (`protocol.py`, `server.py`, `client.py`) | Done |
 | 4 | CML 1-router topology, DHCP, DNS and DNS capture | Done |
-| 5 | To be announced | Not started |
+| 5 | Reconnection, link impairment testing, final report and video | In progress |
 
 The server and client are written in Python 3 using only the standard library, so the CML nodes need
 nothing beyond `python3` to run them. See [How to Play](#how-to-play-step-by-step) to
