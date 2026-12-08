@@ -30,34 +30,37 @@ delay and loss.
 
 ### A.2 Wireshark analysis of `sprint_5_degraded_network.pcap`
 
-The capture was taken on the same link while two players played a full game (tiebreaker
-included). It has 137 frames over 70 s. Client 1 is `192.168.10.2:43358` and Client 2 is
-`192.168.11.2:37018`, both talking to `192.168.20.100:5457`. Frame numbers below are
-Wireshark's, and the labels in brackets (`TCP Retransmission`, `TCP Dup ACK 116#1`,
-`TCP Out-Of-Order`) are Wireshark's own analysis.
+The capture was taken on the same link while two players played a full game, tiebreaker
+included, with one reconnect in the middle. It has 165 frames over 90 s. Client 2 is
+`192.168.11.2:59348` for the whole game. Client 1 starts on `192.168.10.2:50086` and rejoins on
+`192.168.10.2:55676`. Both talk to `192.168.20.100:5457`. Frame numbers below are Wireshark's,
+and the labels in brackets (`TCP Retransmission`, `TCP Dup ACK 89#1`) are Wireshark's own
+analysis.
 
 | What | Frames | Result |
 |---|---|---|
-| Retransmissions | 32, 34, 63, 79, 97, 99, 101, 123, 127 | 9 segments re-sent: 5 `STATE_UPDATE` + `QUESTION` from the server, 2 `MOVE`s from Client 2, and at the end of the game the `GAME_OVER` data to Client 2 and the FIN to Client 1 |
-| Duplicate ACK | 128 | Client 1 repeats ACK 2285408798 because the server's `STATE_UPDATE` + `GAME_OVER` segment was lost |
-| Out of order | 129 | The lost `STATE_UPDATE` + `GAME_OVER` data to Client 1 arrives after the server's FIN (frames 122 and 127) |
-| Duplicate data reported (D-SACK) | 35, 64, 100 | The receiver's SACK option reports data it got twice, because the ACK of the first copy was lost |
-| Round-trip time | 44 data segments ACKed without a retransmission | 133 to 207 ms, average 162 ms |
-| Timeouts | 28 to 35, 62 to 64, 94 to 100 | 1,967 ms, 1,564 ms and 1,310 ms from first send to ACK, against about 160 ms normally |
+| Retransmissions | 12, 48, 60, 86, 88, 151, 160 | 7 segments re-sent: 2 `STATE_UPDATE` + `QUESTION` from the server, 3 lost handshake segments, and at the end of the game the `GAME_OVER` data to Client 2 and the FIN to Client 1 |
+| Duplicate ACKs | 90, 103, 153 | `Dup ACK 89#1` after a re-sent SYN/ACK, `Dup ACK 83#1` answering a keepalive probe, and `Dup ACK 143#1` when the FIN arrived ahead of the `GAME_OVER` data |
+| Out of order | none | Each side sends one message and waits, so a connection rarely has two segments in flight |
+| Round-trip time | 53 data segments ACKed without a retransmission | 132 to 212 ms, average 161 ms |
+| Timeouts | 45 to 49, 55 to 61 | 900 ms and 2,187 ms from first send to ACK, against about 160 ms normally |
 
-Every message still arrived, and the game finished normally (`GAME_OVER`, `DRAW`,
-`tied_after_tiebreaker`).
+Every message still arrived, and the game finished normally with `GAME_OVER`.
 
 **TCP retransmissions** (`tcp.analysis.retransmission`)
 
 ![Retransmissions](docs/images/sprint5/wireshark_retransmission.png)
 
 A segment that is never acknowledged is sent again with the same sequence number when the
-sender's retransmission timer fires. In frame 28 the server sends `STATE_UPDATE` + `QUESTION`
-(573 bytes) to Client 2. No ACK reaches it, so it sends the same bytes again 849 ms later
-(frame 32), and again 964 ms after that (frame 34), backing off each time. Client 2's ACK in
-frame 35 finally gets through, 1,967 ms after the first send. Frames 62 and 63 show the same thing
-in the other direction: Client 2's `MOVE` for R2Q2 is sent twice, 1,430 ms apart.
+sender's retransmission timer fires. In frame 45 the server sends `STATE_UPDATE` + `QUESTION`
+(599 bytes) to Client 2. No ACK comes back, so it sends the same bytes again 747 ms later
+(frame 48), and Client 2's ACK arrives in frame 49. Frame 60 is the same thing on Client 1's
+connection, but the timer had backed off further: the re-send comes 2,049 ms after the original
+(frame 55).
+
+Loss also hits the TCP handshake. Client 1's first SYN/ACK is re-sent in frame 12, and when
+Client 1 reconnects, both its SYN (frame 86) and the server's SYN/ACK (frame 88) have to be sent
+twice. A lost SYN costs about one second before the connection even exists.
 
 Because the protocol is newline-delimited JSON over TCP, a retransmitted frame is handed to
 `FrameReader` once and in order. The server never sees a duplicate `MOVE`, so it never answers
@@ -67,42 +70,42 @@ with `OUT_OF_TURN`.
 
 ![Duplicate ACKs](docs/images/sprint5/wireshark_dup_ack.png)
 
-At the end of the game the server sends `STATE_UPDATE` + `GAME_OVER` to Client 1 and then closes
-the socket with a FIN. The data segment (sequence 2285408798, 509 bytes) is lost, but the FIN
-(frame 122, sequence 2285409307) gets through. Client 1 now has a gap in the sequence numbers. It
-answers in frame 128 by repeating its last ACK, 2285408798, which points at the missing bytes,
-and adds a SACK block for the FIN it already holds. Wireshark labels it `TCP Dup ACK 116#1`: the first duplicate of Client 1's ACK in frame 116. The
-server then re-sends the missing segment (frame 129), which arrives after the FIN, so Wireshark
-labels it `TCP Out-Of-Order`.
-Client 1 acknowledges everything in frame 131.
+The three duplicate ACKs each have a different cause:
 
-Duplicate ACKs are rare in this game. Each side sends one message and waits, so a connection
-usually has only one segment in flight, and a lost segment is repaired by the timer instead. The
-FIN gave the receiver a second segment past the gap, which is what a duplicate ACK needs.
+- **Frame 90** (`Dup ACK 89#1`): the server's SYN/ACK was sent twice (frames 87 and 88), and
+  both copies arrived. Client 1 acknowledges each one, so the second ACK is a duplicate.
+- **Frame 103** (`Dup ACK 83#1`): Client 2 had been idle for 10 s, so the server's TCP keepalive
+  sent a probe (frame 101). A keepalive probe re-sends one old byte, and the answer is a repeat of
+  the last ACK, `Ack=4787`. The same probe on Client 1's dead connection (frame 99) is answered
+  with a RST (frame 100), which is how the server learned that Client 1 had gone.
+- **Frame 153** (`Dup ACK 143#1`): at the end of the game the server's FIN to Client 2 (frame
+  150) arrived before the `STATE_UPDATE` + `GAME_OVER` data (frame 151). Client 2 repeats
+  `Ack=7071` to point at the missing bytes and adds a SACK block for the FIN it already holds.
 
-The SACK option also shows a second effect of the loss: in frames 35, 64 and 100 the receiver
-reports data it received twice (D-SACK). There the data had arrived but its ACK was lost, so the
-retransmission was unnecessary.
+This capture has no segments that Wireshark labels `TCP Out-Of-Order`. The game is
+request/response: each side sends one message and waits, so a connection usually has only one
+segment in flight. A lost segment is repaired by the retransmission timer instead of by duplicate
+ACKs, and nothing can arrive ahead of it. The only time a second segment followed the data was
+the FIN in frame 150, which is what produced the duplicate ACK in frame 153.
 
 **Delays and timeouts** (delta time)
 
 ![Delta time](docs/images/sprint5/wireshark_delta_time.png)
 
 With View > Time Display Format > Seconds Since Previous Displayed Packet and a filter on one
-stream, the gap between a data segment and its ACK shows the round-trip time. For the 44 messages
-that were ACKed without a retransmission, it is 133 to 207 ms, 162 ms on average, so every one
-is above 100 ms. For example, on Client 2's connection the SYN (frame 4) is answered
-by the SYN/ACK 148 ms later (frame 5).
-The spread comes from the 20 ms jitter and the time each program takes to answer. When a segment or
-its ACK is lost, the gap jumps to the retransmission timeout: frame 28 is re-sent after 0.849 s
-and again after 0.963 s, and Client 2's `MOVE` in frame 62 is re-sent after 1.430 s.
+stream, the gap between a data segment and its ACK shows the round-trip time. For the 53 messages
+that were ACKed without a retransmission, it is 132 to 212 ms, 161 ms on average, so every one is
+above 100 ms. For example, on Client 2's connection the SYN (frame 2) is answered by the SYN/ACK
+153 ms later (frame 3). The spread comes from the 20 ms jitter and the time each program takes to
+answer. When a segment or its ACK is lost, the gap jumps to the retransmission timeout: frame 45
+is re-sent after 0.747 s (frame 48) and ACKed 0.152 s after that.
 
 Wireshark shows some of Client 2's `MOVE` segments as `DPLAY`. Its DirectPlay heuristic misreads
 them; the bytes are the game's own JSON `MOVE` messages.
 
 **Effect on the game.** The 15 s answer window is measured on the server's clock, so a delayed
 `MOVE` counts only if it reaches the server before the deadline. A round trip of 130 to 210 ms,
-or even a 2 s run of retransmissions, is a small part of that window. In this game every answer
+or even a 2 s retransmission timeout, is a small part of that window. In this game every answer
 arrived in time.
 
 ### A.3 Disconnect and reconnect console logs

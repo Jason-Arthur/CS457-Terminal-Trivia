@@ -46,7 +46,7 @@ on separate subnets of a network built in Cisco Modeling Labs (CML), joined by o
 | [`sprint_4_network_report.md`](sprint_4_network_report.md) | Sprint 4 network verification report (router and client outputs, DNS capture). |
 | [`sprint_4_topology.yaml`](sprint_4_topology.yaml) | CML lab export: the four nodes, the External Connector, their links and the router configuration. Import it into CML to rebuild the network. |
 | [`sprint_4_dns_lookup.pcap`](sprint_4_dns_lookup.pcap) | Packet capture of a client resolving `server.arthur.edu` through the router. |
-| [`sprint_5_degraded_network.pcap`](sprint_5_degraded_network.pcap) | Packet capture of a full game on the server link with added latency, jitter and packet loss (retransmissions, a duplicate ACK, out-of-order delivery). |
+| [`sprint_5_degraded_network.pcap`](sprint_5_degraded_network.pcap) | Packet capture of a full game on the server link with added latency, jitter and packet loss (retransmissions, duplicate ACKs and a reconnect). |
 | [`sprint_5_report.md`](sprint_5_report.md) | Link impairment and reconnection tests (Wireshark analysis, console logs), the concurrency model and library choices, and a project retrospective. |
 
 ---
