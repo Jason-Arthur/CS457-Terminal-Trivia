@@ -221,6 +221,29 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(upd["payload"]["results"][p.PLAYER_2]["answer"],
                          "C")
 
+    def test_rejoin_before_drop_detected(self):
+        """T18: a rejoin replaces a connection the server still thinks is up.
+
+        On a lossy link the RST from a crashed client can be lost, so the
+        server may not know the old socket is dead when the player rejoins.
+        """
+        a, b = self.start_game()
+        a2 = self.join("Alice")         # old socket `a` is still open
+        a2.role = p.PLAYER_1
+        self.assertEqual(b.recv()["payload"]["status"],
+                         p.TEMPORARILY_DISCONNECTED)
+        self.assertEqual(b.recv()["payload"]["status"], p.RECONNECTED)
+        for pl, role in ((a2, p.PLAYER_1), (b, p.PLAYER_2)):
+            msg = pl.recv()
+            self.assertEqual(msg["msg_type"], p.STATE_RESUME)
+            self.assertEqual(msg["payload"]["your_id"], role)
+            self.assertEqual(msg["payload"]["question"]["question_id"],
+                             "R1Q1")
+        self.assertIsNone(a.recv())     # the stale socket is closed
+        a2.send(p.MOVE, {"question_id": "R1Q1", "answer": "B"})
+        b.send(p.MOVE, {"question_id": "R1Q1", "answer": "A"})
+        self.assertEqual(a2.recv()["msg_type"], p.STATE_UPDATE)
+
     def test_duplicate_name_rejected(self):
         """Names identify a returning player, so they must be unique."""
         a = self.join("Alice")
