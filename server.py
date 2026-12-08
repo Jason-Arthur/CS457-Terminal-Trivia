@@ -429,6 +429,18 @@ class TriviaServer:
                             "You have already joined.", p.CONNECT)
             return
         name = msg["payload"]["player_name"]
+        role = room.role_named(name)
+        if (room.state in IN_GAME_STATES and role is not None
+                and role not in room.away):
+            # The player is back on a new socket before the server saw the
+            # old one die (its RST was lost). Treat the old socket as a lost
+            # link (T17), then attach the new one (T18). Blueprint §4.6.
+            old = room.players[role]
+            log.info("%s (%s) rejoined from %s:%d while %s still looked "
+                     "connected; dropping the old socket", role, name,
+                     conn.addr[0], conn.addr[1], old.label())
+            self.handle_client_disconnect(old, "opponent_disconnected",
+                                          temporary=True)
         if room.state == PAUSED and room.role_named(name) in room.away:
             self.reattach(conn, room.role_named(name))           # T18
             return

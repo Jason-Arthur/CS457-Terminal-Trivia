@@ -40,7 +40,7 @@ on separate subnets of a network built in Cisco Modeling Labs (CML), joined by o
 | [`client.py`](client.py) | The player program: connects to the server by hostname and shows questions, turn status and scores. |
 | [`protocol.py`](protocol.py) | Shared protocol code: message framing, the envelope, message types and error codes. |
 | [`questions.json`](questions.json) | The question bank: 3 rounds of 3 questions plus 1 tiebreaker. |
-| [`tests/`](tests/) | Automated tests built from the protocol and FSM specs, plus command-line checks (26 tests). |
+| [`tests/`](tests/) | Automated tests built from the protocol and FSM specs, plus command-line checks (27 tests). |
 | [`docs/sprint3_execution_log.md`](docs/sprint3_execution_log.md) | Console log of a full two-player game on localhost (Sprint 3). |
 | [`cml/r1_config.txt`](cml/r1_config.txt) | Paste-ready configuration for router `JA-R1`: gateways, DHCP pools, DNS record and NAT. |
 | [`sprint_4_network_report.md`](sprint_4_network_report.md) | Sprint 4 network verification report (router and client outputs, DNS capture). |
@@ -251,7 +251,7 @@ From the project folder:
 python3 -m unittest discover -s tests
 ```
 
-The tests take about five seconds and should end with `Ran 26 tests ... OK`. They check the
+The tests take about five seconds and should end with `Ran 27 tests ... OK`. They check the
 message framing examples from the protocol blueprint, every error code, and full game behavior
 (joining, answering, scoring, forfeits, dropping and rejoining) against a real server on your
 computer.

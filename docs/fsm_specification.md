@@ -140,7 +140,7 @@ the offending client only, discards the message, and keeps going.
 | `WAGER_TURN` | `MOVE`, or a second `WAGER` | `ERROR OUT_OF_TURN` |
 | `PAUSED` | any `MOVE` / `WAGER` | `ERROR OUT_OF_TURN` ("The game is paused") |
 | `WAITING_FOR_PLAYERS` | `CONNECT` with the name `Player_1` already uses | `ERROR INVALID_NAME` (names identify a returning player) |
-| any after `GAME_START` | a new client sends `CONNECT` (except a held player rejoining, T18) | `ERROR LOBBY_FULL`, close that new socket only |
+| any after `GAME_START` | a new client sends `CONNECT` (except a held player rejoining, T18; a player rejoining before the old socket is seen to drop is first held by T17, then T18) | `ERROR LOBBY_FULL`, close that new socket only |
 | any | a player who has already joined sends `CONNECT` again | `ERROR OUT_OF_TURN`; role and name unchanged |
 | any | more than 4096 bytes buffered without `\n` | `ERROR FRAME_TOO_LARGE`, then treat as a disconnect of that player |
 
@@ -177,6 +177,10 @@ so every later message from it must carry that role as `player_id`. When the las
 back, the deadline is set to now plus the saved seconds and play continues from the same point.
 `STATE_RESUME` tells both clients the scores, the open question or wager, whose window is still
 open and how many seconds are left (protocol_blueprint.md Section 3.14).
+
+If the returning player's old socket still looks connected (its RST was lost on the way), the
+`CONNECT` first runs T17 on the old socket, closing it and pausing the game, and then T18 attaches
+the new one in the same step.
 
 The grace timer is checked at the top of every pass of the event loop, next to the 15 s deadline,
 and the select timeout includes it, so the loop wakes up on time even if no packets arrive.

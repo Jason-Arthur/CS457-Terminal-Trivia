@@ -662,6 +662,13 @@ gives the player a grace period (60 s by default, `server.py -g` to change it) t
    `PLAYER_STATUS` (`RECONNECTED`). If nobody else is away, the room returns to the state it paused and
    the deadline restarts with the saved seconds. Both players then get `STATE_RESUME`
    (Section 3.14).
+
+   The player may also come back before the server has noticed the old connection is gone. On a
+   lossy link the RST from a crashed client can be lost, so the old socket still looks open until
+   a keepalive probe or a send fails. If a `CONNECT` names a player who is still marked connected,
+   the server treats the old socket as a lost link first (step 1, closing it) and then attaches the
+   new one. The other player sees `PLAYER_STATUS` `TEMPORARILY_DISCONNECTED` and `RECONNECTED`
+   back to back, then `STATE_RESUME`.
 4. **Grace period ends.** If the player has not returned in time, the remaining player wins:
    `GAME_OVER` with `result: "FORFEIT"` and `reason: "reconnect_timeout"`. If both players are
    away, the game ends as a `DRAW` with the same reason and the room is reset.
