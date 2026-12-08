@@ -31,15 +31,29 @@ delay and loss.
 
 ### A.2 Wireshark analysis of `sprint_5_degraded_network.pcap`
 
-The capture was taken on the same link while two players played a full game.
-<!-- TODO: frame counts and numbers from the capture -->
+The capture was taken on the same link while two players played a full game, including a
+Ctrl+C and rejoin by `JA-Client2`. It has 164 frames over 143.6 s. Frame numbers below are
+Wireshark's.
+
+| What | Frames | Result |
+|---|---|---|
+| Game traffic | Client 1 `192.168.10.2:40300`, Client 2 `192.168.11.2:49652`, then `:33616` after the rejoin, all to `192.168.20.100:5457` | Every message from `CONNECT` to `GAME_OVER` delivered, tiebreaker included |
+| Retransmitted data segment | 37, 38 | `MOVE` (Player 1, R1Q2) re-sent after 853 ms; ACKed in frame 39, 1,015 ms after the first send |
+| Retransmitted SYN/ACK | 18, 19 | The server re-sent its SYN/ACK to Client 2 after 1,014 ms (TCP's initial 1 s timeout) |
+| Round-trip time | 52 data segments matched to their ACK | 131 to 208 ms, average 176 ms |
+| Abrupt drop | 84 | Client 2's RST/ACK (Ctrl+C with `SO_LINGER` 0); the server answers with `PLAYER_STATUS` in frame 85 |
+| Keepalive | 95, 96 | 10 s after the last frame on Client 1's connection (while the game was paused), the server sends a TCP keepalive probe (`TCP_KEEPIDLE` 10) and Client 1 answers it |
+| Rejoin | 90 to 100 | New handshake from Client 2, `CONNECT ja-client2`, then `PLAYER_STATUS RECONNECTED` and `STATE_RESUME` to both |
 
 **TCP retransmissions** (`tcp.analysis.retransmission`)
 
 ![Retransmissions](docs/images/sprint5/wireshark_retransmission.png)
 
 A dropped segment is never acknowledged, so the sender's retransmission timer fires and the
-same bytes are sent again with the same sequence number. In this game the segments are
+same bytes are sent again with the same sequence number. In frame 37 Client 1 sends its `MOVE`
+for R1Q2. No ACK comes back, so 853 ms later frame 38 carries the same 112 bytes again, and the
+server ACKs in frame 39. The SYN/ACK in frame 19 is the same thing during the handshake: the
+server heard nothing back for 1 s and sent it again. In this game the segments are
 `QUESTION`, `STATE_UPDATE` and `MOVE` frames. Because the protocol is newline-delimited JSON over
 TCP, a retransmitted frame is delivered once and in order: `FrameReader` never sees a duplicate
 or a gap.
@@ -53,14 +67,24 @@ where the gap starts. Each duplicate ACK points at the missing sequence number. 
 deliver segments in a different order from how they were sent, and Wireshark marks those as out of
 order.
 
+This game rarely produces either one. Each side sends one message and then waits for the other,
+so a connection almost never has more than one data segment in flight. A duplicate ACK needs a
+later segment to arrive past the gap, and with one segment in flight there is no later segment: a
+loss is repaired by the retransmission timer instead, as in frames 37 and 38. In this capture
+Wireshark's duplicate ACK filter finds <!-- TODO: count from Wireshark --> frames.
+
 **Delays and timeouts** (delta time)
 
 ![Delta time](docs/images/sprint5/wireshark_delta_time.png)
 
 With View > Time Display Format > Seconds Since Previous Displayed Packet and a filter on one
 stream, the gap between a data segment and its ACK shows the round-trip time. With the link
-condition on, these gaps are above 100 ms. A gap much larger than the round-trip time, followed
-by a retransmission, is a retransmission timeout.
+condition on, every one of these gaps is above 100 ms: 131 to 208 ms, 176 ms on average, over
+52 messages. For example, Client 1's `CONNECT` (frame 13) is answered with `LOBBY_WAIT` 142 ms
+later (frame 14). The spread from 131 to 208 ms is the 20 ms jitter plus the time each program
+takes to answer. A gap much larger than the round-trip time, followed
+by a retransmission, is a retransmission timeout: frame 37 to frame 39 took 1,015 ms instead of
+about 170 ms.
 
 **Effect on the game.** Every question, answer and score still arrived, because TCP recovered
 each lost segment. The 15 s answer window is measured on the server's clock, so a delayed `MOVE`
