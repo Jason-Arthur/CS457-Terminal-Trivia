@@ -22,12 +22,11 @@ delay and loss.
 | Setting | Value |
 |---|---|
 | Link | `JA-R1` Gi0/3 <-> `JA-Server` eth0 |
-| Latency | <!-- TODO --> ms |
+| Latency | 150 ms |
 | Jitter | 20 ms |
-| Packet loss | <!-- TODO --> % |
+| Packet loss | 20 % |
 
 ![CML link condition on Gi0/3](docs/images/sprint5/link_condition.png)
-<!-- TODO: screenshot of the Link Condition pane -->
 
 ### A.2 Wireshark analysis of `sprint_5_degraded_network.pcap`
 
