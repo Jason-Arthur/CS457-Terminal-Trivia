@@ -48,6 +48,7 @@ on separate subnets of a network built in Cisco Modeling Labs (CML), joined by o
 | [`sprint_4_dns_lookup.pcap`](sprint_4_dns_lookup.pcap) | Packet capture of a client resolving `server.arthur.edu` through the router. |
 | [`sprint_5_degraded_network.pcap`](sprint_5_degraded_network.pcap) | Packet capture of a full game on the server link with added latency, jitter and packet loss (retransmissions, duplicate ACKs and a reconnect). |
 | [`sprint_5_report.md`](sprint_5_report.md) | Link impairment and reconnection tests (Wireshark analysis, console logs), the concurrency model and library choices, and a project retrospective. |
+| [Video walkthrough](https://youtu.be/0mrICSmq0pg) | Narrated walkthrough of the network setup, the impairment capture and a game with a disconnect and reconnect. |
 
 ---
 
@@ -301,7 +302,7 @@ full plan.
 | 2 | Server concurrency and state synchronization design | Done |
 | 3 | Implementation (`protocol.py`, `server.py`, `client.py`) | Done |
 | 4 | CML 1-router topology, DHCP, DNS and DNS capture | Done |
-| 5 | Reconnection, link impairment testing, final report and video | In progress |
+| 5 | Reconnection, link impairment testing, final report and video | Done |
 
 The server and client are written in Python 3 using only the standard library, so the CML nodes need
 nothing beyond `python3` to run them. See [How to Play](#how-to-play-step-by-step) to

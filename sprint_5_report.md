@@ -7,7 +7,7 @@ This report has two parts. Part A tests the game on an impaired CML link and sho
 dropping and rejoining mid-game without losing anything. Part B explains the concurrency model and
 library choices, and looks back on the project.
 
-Video walkthrough: `sprint_5_video_walkthrough.mp4` <!-- TODO: file in repo root or link -->
+Video walkthrough: [youtu.be/0mrICSmq0pg](https://youtu.be/0mrICSmq0pg)
 
 ---
 
