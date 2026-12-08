@@ -69,37 +69,98 @@ even a retransmission timeout of about a second, is a small part of that window.
 
 ### A.3 Disconnect and reconnect console logs
 
-The test: start a game on the CML nodes, answer the first question, then press Ctrl+C on
-`JA-Client1` in the middle of the second question. Ctrl+C makes the client close its socket with
-`SO_LINGER` set to 0, so the kernel sends a TCP RST, as a crashed program would. `JA-Client1` then
-runs `client.py` again with the same name.
+The test: start a game on the CML nodes (`ja-client1` on `JA-Client1` as Player 1, `ja-client2`
+on `JA-Client2` as Player 2), then press Ctrl+C on `JA-Client2` in the middle of question R1Q3.
+Ctrl+C makes the client close its socket with `SO_LINGER` set to 0, so the kernel sends a TCP RST,
+as a crashed program would. `JA-Client2` then runs `client.py` again with the same name.
 
 **Server: abrupt disconnect and state held in memory**
 
 ```text
-TODO: paste the JA-Server console lines from the drop to the resume
+14:54:54 [INFO] State -> PLAYER_TURN, QUESTION R1Q3
+14:54:59 [WARNING] Connection to Player_2 lost abruptly: ConnectionResetError: [Errno 104] Connection reset by peer
+14:54:59 [INFO] Closed connection to Player_2
+14:54:59 [WARNING] Player_2 (ja-client2) is TEMPORARILY_DISCONNECTED; holding the game for 60 s. Preserved: PLAYER_TURN at R1Q3, scores {'Player_1': 0, 'Player_2': 0}, 9.7 s left on the clock
+14:54:59 [INFO] State -> PAUSED
+14:55:05 [INFO] Accepted connection from 192.168.11.2:42648
+14:55:12 [INFO] 192.168.11.2:42648 <- CONNECT {'player_name': 'ja-client2'}
+14:55:12 [INFO] Player_2 (ja-client2) reconnected from 192.168.11.2:42648
+14:55:12 [INFO] State -> PLAYER_TURN (resumed)
+14:55:21 [INFO] 15 s window expired in PLAYER_TURN
+14:55:21 [INFO] Scored R1Q3: ... scores {'Player_1': 0, 'Player_2': 0}
+14:55:21 [INFO] State -> PLAYER_TURN, QUESTION R2Q1
 ```
 
+![JA-Server console](docs/images/sprint5/reconnect_server.png)
+
 The server catches `ConnectionResetError` on `recv()` and does not crash. The log line marks
-`Player_1` as `TEMPORARILY_DISCONNECTED` and prints what it is holding: the paused state, the
+`Player_2` as `TEMPORARILY_DISCONNECTED` and prints what it is holding: the paused state, the
 open question, both scores and the seconds left on the clock. The room moves to `PAUSED` and the
-15 s clock is frozen.
+15 s clock is frozen with 9.7 s left. The player was away for 13 s (14:54:59 to 14:55:12). The
+resumed window closed at 14:55:21, 9 s after the rejoin, so the clock picked up where it stopped
+instead of running while the player was gone.
 
 **Client 2: notified while the opponent is away**
 
 ```text
-TODO: paste the JA-Client2 console lines
+Round 1, Question 3  (100 points)
+How many bits are in an IPv4 address?
+   A) 32
+   B) 48
+   C) 64
+   D) 128
+>> Your Turn: answer A-D within 15 s:
+[PAUSED] ja-client2 lost connection. The game is paused while they have 60 s to rejoin.
+[RESUMED] ja-client2 is back.
+
+------------------------------------------------------------
+  GAME RESUMED  (2 of 9 questions played)
+------------------------------------------------------------
+Scores:
+   ja-client1 (you)           0
+   ja-client2                 0
+
+Round 1, Question 3
+How many bits are in an IPv4 address?
+   ...
+>> Your Turn: answer A-D within 10 s:
 ```
 
-**Client 1: drop and rejoin with `STATE_RESUME`**
+![JA-Client1 console](docs/images/sprint5/reconnect_client1.png)
+
+**Client 2: drop and rejoin with `STATE_RESUME`**
 
 ```text
-TODO: paste the JA-Client1 console lines from both runs
+Round 1, Question 3  (100 points)
+How many bits are in an IPv4 address?
+   ...
+>> Your Turn: answer A-D within 15 s: ^C
+Connection dropped.
+Run client.py again and enter the same name within 60 s to rejoin the game.
+JA-Client2:~/CS457-Terminal-Trivia$ python3 client.py -i server.arthur.edu -p 5457
+Resolved server.arthur.edu to 192.168.20.100. Connecting to port 5457...
+Connected. Type 'quit' at any time to leave.
+Enter your player name: ja-client2
+
+------------------------------------------------------------
+  GAME RESUMED  (2 of 9 questions played)
+------------------------------------------------------------
+Scores:
+   ja-client2 (you)           0
+   ja-client1                 0
+
+Round 1, Question 3
+How many bits are in an IPv4 address?
+   ...
+>> Your Turn: answer A-D within 10 s:
 ```
 
+![JA-Client2 console](docs/images/sprint5/reconnect_client2.png)
+
 After the rejoin, both clients show the same scores, the same question number and the time left
-when the player dropped. Player 2's locked-in answer was kept. The game carried on to the end
-with nothing lost.
+when the player dropped (10 s, rounded up from 9.7 s). The game carried on to round 2 with
+nothing lost. The same run then dropped `JA-Client1` on R2Q2, and the server held that player the
+same way (10.1 s left on the clock).
 
 The automated tests check the same behavior on every change: `test_reconnect_resumes_state`
 (RST mid-question, rejoin, `STATE_RESUME` with the same scores, question and clock) and
