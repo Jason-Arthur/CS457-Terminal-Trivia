@@ -143,8 +143,21 @@ sequenceDiagram
         S-->>C1: GAME_OVER (FORFEIT, winner Player_1, reason opponent_quit)
     else Player_2 link drops (EOF, RST or keepalive timeout)
         C2-xS: connection lost, no DISCONNECT
-        Note over S: recv() returns empty bytes or raises<br/>handle_client_disconnect(Player_2)
-        S-->>C1: GAME_OVER (FORFEIT, winner Player_1, reason opponent_disconnected)
+        Note over S: ConnectionResetError or empty recv()<br/>Player_2 TEMPORARILY_DISCONNECTED, state PAUSED<br/>clock frozen, 60 s grace period starts
+        S-->>C1: PLAYER_STATUS (Player_2 TEMPORARILY_DISCONNECTED)
+        opt Player_2 runs client.py again within 60 s
+            C2->>S: CONNECT (same player_name) on a new socket
+            Note over S: reattach Player_2, restart clock with saved seconds
+            S-->>C1: PLAYER_STATUS (Player_2 RECONNECTED)
+            par STATE_RESUME queued to both
+                S-->>C1: STATE_RESUME (scores, open question, your_turn, time_left)
+            and
+                S-->>C2: STATE_RESUME (scores, open question, your_turn, time_left)
+            end
+            Note over C1,C2: game continues from the same question
+        end
+        Note over S: if the grace period ends first
+        S-->>C1: GAME_OVER (FORFEIT, winner Player_1, reason reconnect_timeout)
     end
     Note over S: Flush outbufs, unregister, shutdown, close<br/>CLEANUP resets the Room, back to WAITING_FOR_PLAYERS
     end
@@ -211,7 +224,10 @@ missing one.
 ### 2.5 End of game and teardown (Phase 4)
 
 A finished game ends with `GAME_OVER` queued to both players (`WIN` on most points or the
-tiebreaker, otherwise `DRAW`). If a player sends `DISCONNECT`, or their link drops (EOF, RST or a
-keepalive timeout), `handle_client_disconnect` cancels the deadline and sends the remaining player
-`GAME_OVER` with `FORFEIT`. In every case the server flushes its queued frames, unregisters and
+tiebreaker, otherwise `DRAW`). If a player sends `DISCONNECT`, `handle_client_disconnect` cancels
+the deadline and sends the remaining player `GAME_OVER` with `FORFEIT`. If their link drops
+instead (EOF, RST or a keepalive timeout), the game pauses: the clock is frozen, the other player
+gets `PLAYER_STATUS`, and the dropped player has 60 s to run the client again with the same name.
+On return both players get `STATE_RESUME` and the game carries on from the same question. If the
+60 s run out, the remaining player wins with `reason: reconnect_timeout`. In every case the server flushes its queued frames, unregisters and
 closes the sockets, and `CLEANUP` resets the room so the next pair of players can join.

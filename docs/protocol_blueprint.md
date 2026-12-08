@@ -179,6 +179,8 @@ older clients.
 | 9 | `ERROR` | Server to Client | Reject a malformed, invalid, or out-of-turn message. |
 | 10 | `DISCONNECT` | Client to Server | Player is quitting on purpose. |
 | 11 | `GAME_OVER` | Server to Both | Final result (win, draw, or forfeit) and final scores. |
+| 12 | `PLAYER_STATUS` | Server to Client | A player dropped (`TEMPORARILY_DISCONNECTED`) or came back (`RECONNECTED`). |
+| 13 | `STATE_RESUME` | Server to Both | After a reconnect: scores, the open question or wager, and whose turn is open. |
 
 **Turn model.** Trivia is played in *answer windows* rather than alternating turns: both players
 answer the same question at the same time. A player's "turn" is open from the moment the server
@@ -441,7 +443,7 @@ far, makes one last attempt to deliver it, and exits. No one wins a game the ser
 |---|---|---|
 | `result` | string | `"WIN"`, `"DRAW"`, or `"FORFEIT"`. |
 | `winner` | string or null | Winning role; `null` on a draw. |
-| `reason` | string | `"most_points"`, `"tiebreaker"`, `"tied_after_tiebreaker"`, `"opponent_quit"`, `"opponent_disconnected"`, or `"server_shutdown"`. |
+| `reason` | string | `"most_points"`, `"tiebreaker"`, `"tied_after_tiebreaker"`, `"opponent_quit"`, `"opponent_disconnected"`, `"reconnect_timeout"`, or `"server_shutdown"`. |
 | `final_scores` | object | Map of role to final score. |
 
 ```json
@@ -455,6 +457,81 @@ far, makes one last attempt to deliver it, and exits. No one wins a game the ser
     "final_scores": { "Player_1": 300, "Player_2": 100 }
   },
   "timestamp": 1727000110
+}
+```
+
+### 3.13 `PLAYER_STATUS` (Server to Client)
+
+Tells the other player that their opponent's connection dropped mid-game, or that the opponent
+is back. Only sent during a game (Section 4.6). The player who dropped never receives their own
+status.
+
+| Payload field | Type | Description |
+|---|---|---|
+| `player_id` | string | Role of the player whose connection changed. |
+| `player_name` | string | That player's display name. |
+| `status` | string | `"TEMPORARILY_DISCONNECTED"` or `"RECONNECTED"`. |
+| `grace_period` | int | Seconds the server holds the seat (default 60). |
+
+```json
+{
+  "msg_type": "PLAYER_STATUS",
+  "player_id": "SERVER",
+  "payload": {
+    "player_id": "Player_1",
+    "player_name": "Jason",
+    "status": "TEMPORARILY_DISCONNECTED",
+    "grace_period": 60
+  },
+  "timestamp": 1727000060
+}
+```
+
+### 3.14 `STATE_RESUME` (Server to Both)
+
+Sent to both players when a dropped player reconnects. Each copy is addressed to its receiver
+(`your_id`, `your_turn`, `your_answer`, `max_wager`), so the two copies differ. It carries
+everything a fresh client needs to redraw the game.
+
+| Payload field | Type | Description |
+|---|---|---|
+| `your_id` | string | The receiver's role. |
+| `players` | object | Map of role to display name. |
+| `scores` | object | Map of role to current score. |
+| `phase` | string | `"PLAYER_TURN"` (a question is open) or `"WAGER_TURN"`. |
+| `question` | object or null | The open question (the `QUESTION` fields without `time_limit`), or `null` in `WAGER_TURN`. |
+| `questions_completed` | int | Questions already scored (0 to 9). |
+| `total_questions` | int | Regular questions in a game (9). |
+| `your_turn` | bool | `true` if the receiver's answer or wager window is still open. |
+| `your_answer` | string or null | The receiver's locked-in answer for the open question, if any. |
+| `max_wager` | int or null | The receiver's wager limit in `WAGER_TURN`, otherwise `null`. |
+| `time_left` | int or null | Whole seconds left in the window, rounded up. |
+| `paused` | bool | `true` if another player is still away. No window runs while paused. |
+| `waiting_for` | array | Roles still `TEMPORARILY_DISCONNECTED`. |
+
+```json
+{
+  "msg_type": "STATE_RESUME",
+  "player_id": "SERVER",
+  "payload": {
+    "your_id": "Player_1",
+    "players": { "Player_1": "Jason", "Player_2": "Guest" },
+    "scores": { "Player_1": 100, "Player_2": 0 },
+    "phase": "PLAYER_TURN",
+    "question": { "question_id": "R1Q2", "round": 1, "question_number": 2,
+                  "text": "Which port does HTTPS use by default?",
+                  "choices": { "A": "80", "B": "22", "C": "443", "D": "8080" },
+                  "points": 100 },
+    "questions_completed": 1,
+    "total_questions": 9,
+    "your_turn": true,
+    "your_answer": null,
+    "max_wager": null,
+    "time_left": 14,
+    "paused": false,
+    "waiting_for": []
+  },
+  "timestamp": 1727000075
 }
 ```
 
@@ -472,8 +549,8 @@ far, makes one last attempt to deliver it, and exits. No one wins a game the ser
 
 ### 4.2 Graceful disconnect (`DISCONNECT` + TCP FIN)
 
-A player who quits (types `quit` or presses Ctrl+C, which the client catches) sends `DISCONNECT`
-and then closes the socket, so the OS sends FIN. When the server receives `DISCONNECT`:
+A player who quits (types `quit`) sends `DISCONNECT` and then closes the socket, so the OS sends
+FIN. Quitting on purpose is final: it is never treated as a temporary drop. When the server receives `DISCONNECT`:
 
 - **In the lobby:** remove the player and go back to waiting. No one else is affected.
 - **Mid-game:** send `GAME_OVER` to the remaining player with `result: "FORFEIT"`,
@@ -499,8 +576,8 @@ if frames is None:                 # recv() returned b"": peer sent FIN
     break                          # leave the loop; do not call recv() again
 ```
 
-The server treats this the same as an abrupt drop (Section 4.4): forfeit if mid-game, remove from
-lobby otherwise.
+The server treats this the same as an abrupt drop (Section 4.4): hold the seat for the grace
+period if mid-game (Section 4.6), remove from the lobby otherwise.
 
 ### 4.4 Abrupt termination (TCP RST, network drops)
 
@@ -551,11 +628,44 @@ one of the same exceptions.
 
 ### 4.5 What `handle_client_disconnect` does
 
-1. Mark the player as disconnected and close their socket (ignoring any error from `close()`).
-2. If the game is in progress, send `GAME_OVER` (`FORFEIT`, opponent wins) to the remaining player.
-   That send is itself wrapped in the same `try/except`, because both players may have dropped.
-3. Move the server state machine to `CLEANUP`, which resets the room so a new pair of players can
-   connect.
+1. Close the player's socket (ignoring any error from `close()`).
+2. **In the lobby:** remove the player; the room goes back to waiting.
+3. **Mid-game, lost link** (EOF, `ConnectionResetError`, `BrokenPipeError`,
+   `ConnectionAbortedError`, keepalive `TimeoutError`): hold the seat (Section 4.6).
+4. **Mid-game, on purpose** (`DISCONNECT`, or `FRAME_TOO_LARGE`, which breaks the protocol):
+   send `GAME_OVER` (`FORFEIT`, opponent wins) to the remaining player. That send goes through the
+   same queue and the same exception handling, because both players may have dropped.
+5. After `GAME_OVER`, the state machine moves to `CLEANUP`, which resets the room so a new pair of
+   players can connect.
 
 The client applies the same rules in reverse: on EOF or any of the exceptions above, it prints
-"Lost connection to server" and exits cleanly instead of showing a traceback.
+"Lost connection to server" and exits cleanly instead of showing a traceback. If a game was running
+it also prints how to rejoin.
+
+### 4.6 Temporary disconnects and reconnection
+
+A dropped TCP connection mid-game does not end the game. The server keeps the room in memory and
+gives the player a grace period (60 s by default, `server.py -g` to change it) to come back.
+
+1. **Hold.** The player is marked `TEMPORARILY_DISCONNECTED`. The room moves to the `PAUSED`
+   state and remembers which state it paused (`PLAYER_TURN` or `WAGER_TURN`). The 15 s clock is
+   frozen: the seconds left are saved and the deadline is cleared. Scores, the question index,
+   answers already locked in, wagers and history are untouched. The other player gets
+   `PLAYER_STATUS` (`TEMPORARILY_DISCONNECTED`).
+2. **While paused.** `MOVE` and `WAGER` get `ERROR OUT_OF_TURN` ("The game is paused"). A
+   `CONNECT` with any name other than the absent player's gets `LOBBY_FULL`, as before. If the
+   other player also drops, they are held the same way.
+3. **Reconnect handshake.** The player runs `client.py` again and sends `CONNECT` with the same
+   `player_name`. No new message type is needed for the request: the name is the player's identity
+   for the rest of the game, which is why two players in one game may not share a name
+   (`INVALID_NAME`). The server attaches the new socket to the held role and sends the other player
+   `PLAYER_STATUS` (`RECONNECTED`). If nobody else is away, the room returns to the state it paused and
+   the deadline restarts with the saved seconds. Both players then get `STATE_RESUME`
+   (Section 3.14).
+4. **Grace period ends.** If the player has not returned in time, the remaining player wins:
+   `GAME_OVER` with `result: "FORFEIT"` and `reason: "reconnect_timeout"`. If both players are
+   away, the game ends as a `DRAW` with the same reason and the room is reset.
+
+The client makes a crash easy to reproduce: Ctrl+C closes the socket with `SO_LINGER` set to 0,
+so the kernel sends a TCP RST instead of FIN, and the server sees `ConnectionResetError`. Closing
+the terminal window sends FIN instead, which the server handles the same way (Section 4.3).
